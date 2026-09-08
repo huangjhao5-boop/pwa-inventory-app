@@ -28,11 +28,16 @@ export const Header: React.FC = () => {
   const isFieldMode = settings.viewMode === 'FIELD';
 
   return (
-    <header className={`sticky top-0 z-30 backdrop-blur-md border-b px-3 py-2.5 sm:px-6 transition-colors ${
-      isFieldMode
-        ? 'bg-slate-900/95 border-blue-900/50'
-        : 'bg-slate-950/95 border-indigo-900/50'
-    }`}>
+    <header
+      className={`sticky top-0 z-30 backdrop-blur-md border-b px-3 pb-2.5 sm:px-6 transition-colors ${
+        isFieldMode
+          ? 'bg-slate-900/95 border-blue-900/50'
+          : 'bg-slate-950/95 border-indigo-900/50'
+      }`}
+      style={{
+        paddingTop: 'max(env(safe-area-inset-top, 0px), 10px)'
+      }}
+    >
       <div className="max-w-7xl mx-auto flex items-center justify-between gap-2">
         {/* Left: Brand & Mode Title */}
         <div className="flex items-center gap-2.5">

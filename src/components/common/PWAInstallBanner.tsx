@@ -34,7 +34,13 @@ export const PWAInstallBanner: React.FC = () => {
   if (!isVisible) return null;
 
   return (
-    <aside aria-label="アプリインストール案内" className="bg-gradient-to-r from-blue-900/90 to-indigo-900/90 border-b border-blue-500/30 px-4 py-2.5 flex items-center justify-between gap-3 text-xs sm:text-sm text-white shadow-lg">
+    <aside
+      aria-label="アプリインストール案内"
+      className="bg-gradient-to-r from-blue-900/90 to-indigo-900/90 border-b border-blue-500/30 px-4 pb-2.5 flex items-center justify-between gap-3 text-xs sm:text-sm text-white shadow-lg"
+      style={{
+        paddingTop: 'max(env(safe-area-inset-top, 0px), 10px)'
+      }}
+    >
       <div className="flex items-center gap-2">
         <div className="p-1.5 bg-blue-500/20 rounded-lg">
           <Download className="w-4 h-4 text-blue-300 animate-bounce" />

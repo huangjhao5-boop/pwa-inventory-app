@@ -18,6 +18,29 @@ import { LocalDatabaseService } from '../services/db';
 import { cloudSync, FirebaseConfigOptions } from '../services/firebase';
 import { VisualKnowledgeService } from '../utils/visualKnowledgeService';
 
+// ─────────────── Processed Pending Inbound Tracker (Anti-Zombie Resurrection) ───────────────
+const PROCESSED_PENDING_IDS_KEY = 'pwa_inventory_processed_pending_ids';
+
+function getProcessedPendingIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(PROCESSED_PENDING_IDS_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return new Set(Array.isArray(arr) ? arr : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function recordProcessedPendingId(id: string) {
+  try {
+    const set = getProcessedPendingIds();
+    set.add(id);
+    const arr = Array.from(set).slice(-1000);
+    localStorage.setItem(PROCESSED_PENDING_IDS_KEY, JSON.stringify(arr));
+  } catch {}
+}
+
 // ─────────────── Types ───────────────
 
 export interface ToastMessage {
@@ -467,18 +490,48 @@ export const InventoryProvider: React.FC<{ children: ReactNode }> = ({ children 
           await LocalDatabaseService.saveItemsBatch(finalItems);
           setItems(finalItems);
 
-          // 承認待ちデータの安全なマージ
-          const pendingMap = new Map<string, PendingInbound>();
-          storedPendings.forEach((p) => pendingMap.set(p.id, p));
-          cloudPendings.forEach((cp) => pendingMap.set(cp.id, cp));
+          // 承認待ちデータの安全な同期（承認済みアイテムのゾンビ復活を完全防止）
+          const processedIds = getProcessedPendingIds();
 
-          for (const [id, pend] of pendingMap.entries()) {
-            if (!cloudPendings.some((cp) => cp.id === id)) {
+          // 1. 本機の未送信オフラインキューを確認
+          const offlineQueue = await LocalDatabaseService.getOfflineQueue();
+          const offlinePendingMap = new Map<string, PendingInbound>();
+          offlineQueue
+            .filter((q) => q.type === 'PENDING_INBOUND')
+            .forEach((q) => {
+              const p = q.payload as PendingInbound;
+              if (p && p.id && !processedIds.has(p.id)) {
+                offlinePendingMap.set(p.id, p);
+              }
+            });
+
+          // 2. 雲端上の承認待ちリスト（処理済みまたは不正なステータスを除外）
+          const validCloudPendings = cloudPendings.filter(
+            (cp) => !processedIds.has(cp.id) && cp.status === 'PENDING'
+          );
+
+          // 雲端に処理済みIDが残っている場合はクリーンアップ
+          cloudPendings.forEach((cp) => {
+            if (processedIds.has(cp.id) || cp.status !== 'PENDING') {
+              cloudSync.deletePendingInboundFromCloud(cp.id).catch(() => {});
+            }
+          });
+
+          // 3. 有効なリストの統合（雲端最新 + 本機未送信オフラインキュー）
+          const pendingMap = new Map<string, PendingInbound>();
+          validCloudPendings.forEach((p) => pendingMap.set(p.id, p));
+          offlinePendingMap.forEach((p, id) => pendingMap.set(id, p));
+
+          // 4. 未送信のオフライン項目のみクラウドへアップロード
+          for (const [id, pend] of offlinePendingMap.entries()) {
+            if (!validCloudPendings.some((cp) => cp.id === id)) {
               cloudSync.syncPendingInboundToCloud(pend).catch(() => {});
             }
           }
 
+          // 5. ローカルDBを最新の有効リストのみに更新（承認済みの旧データは全消去）
           const finalPendings = Array.from(pendingMap.values());
+          await LocalDatabaseService.clearPendingInbounds();
           await LocalDatabaseService.savePendingInboundsBatch(finalPendings);
           setPendingInbounds(finalPendings);
         } catch (e) {
@@ -536,10 +589,19 @@ export const InventoryProvider: React.FC<{ children: ReactNode }> = ({ children 
             LocalDatabaseService.addLog(remoteLog);
           },
           (remotePending, isDeleted) => {
+            const processedIds = getProcessedPendingIds();
             if (isDeleted) {
               setPendingInbounds((prev) => prev.filter((p) => p.id !== remotePending.id));
               LocalDatabaseService.deletePendingInbound(remotePending.id);
             } else {
+              // もしすでに承認・却下済みのIDが送られてきた場合は破棄＆クラウドからも削除
+              if (processedIds.has(remotePending.id) || remotePending.status !== 'PENDING') {
+                cloudSync.deletePendingInboundFromCloud(remotePending.id).catch(() => {});
+                setPendingInbounds((prev) => prev.filter((p) => p.id !== remotePending.id));
+                LocalDatabaseService.deletePendingInbound(remotePending.id);
+                return;
+              }
+
               if (initialLoad) return;
               setPendingInbounds((prev) => {
                 const idx = prev.findIndex((p) => p.id === remotePending.id);
@@ -1264,6 +1326,7 @@ export const InventoryProvider: React.FC<{ children: ReactNode }> = ({ children 
         return [updatedItem, ...prev];
       });
       setLogs((prev) => [log, ...prev]);
+      recordProcessedPendingId(pending.id);
       setPendingInbounds((prev) => prev.filter((p) => p.id !== pending.id));
 
       addToast(
@@ -1273,17 +1336,19 @@ export const InventoryProvider: React.FC<{ children: ReactNode }> = ({ children 
           : `正式入庫承認完了: ${updatedItem.name} +${pending.quantity} ${pending.unit} (残: ${newStock})`
       );
 
-      Promise.all([
+      await Promise.all([
         LocalDatabaseService.saveItem(updatedItem),
         LocalDatabaseService.addLog(log),
         LocalDatabaseService.deletePendingInbound(pending.id),
-      ]).then(() => {
-        if (cloudSync.isCloudEnabled()) {
-          cloudSync.syncItemToCloud(updatedItem);
-          cloudSync.syncLogToCloud(log);
-          cloudSync.deletePendingInboundFromCloud(pending.id);
-        }
-      });
+      ]);
+
+      if (cloudSync.isCloudEnabled()) {
+        await Promise.all([
+          cloudSync.syncItemToCloud(updatedItem),
+          cloudSync.syncLogToCloud(log),
+          cloudSync.deletePendingInboundFromCloud(pending.id),
+        ]);
+      }
     } catch (err) {
       console.error('Failed to approve pending inbound:', err);
       addToast('error', '入荷承認に失敗しました');
@@ -1299,9 +1364,12 @@ export const InventoryProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   const rejectPendingInbound = useCallback(async (id: string) => {
     try {
+      recordProcessedPendingId(id);
       setPendingInbounds((prev) => prev.filter((p) => p.id !== id));
-      LocalDatabaseService.deletePendingInbound(id);
-      if (cloudSync.isCloudEnabled()) cloudSync.deletePendingInboundFromCloud(id);
+      await LocalDatabaseService.deletePendingInbound(id);
+      if (cloudSync.isCloudEnabled()) {
+        await cloudSync.deletePendingInboundFromCloud(id);
+      }
       addToast('info', '入荷申請を却下しました');
     } catch (err) {
       addToast('error', '却下に失敗しました');

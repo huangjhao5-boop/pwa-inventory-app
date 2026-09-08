@@ -166,6 +166,11 @@ export class LocalDatabaseService {
     await db.delete('pending_inbounds', id);
   }
 
+  static async clearPendingInbounds(): Promise<void> {
+    const db = await getDB();
+    await db.clear('pending_inbounds');
+  }
+
   // --- INVENTORY LOG OPERATIONS ---
 
   static async addLog(log: InventoryLog): Promise<void> {
