@@ -92,9 +92,13 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
   // ─── 裁断線（トンボ）の位置 ───
   // 裁断用だけ、ページの余白に裁断線を入れる。線の位置はラベルの境界
   // （各行の上端・行間の中央・最下行の下端、各列の左端・列間の中央・
-  // 最終列の右端）に合わせる。行の高さは内容で変わるため、
-  // 実測（offsetTop/offsetLeft）で求める。ページに p-4 の余白を付け、
-  // その中に長さ14px・太さ2pxの黒線を置く（borderで描くので印刷時も出る）。
+  // 最終列の右端）に合わせる。行の高さは内容で変わるため実測で求める。
+  // 実測は getBoundingClientRect でページに対する割合（0〜1）として求め、
+  // 線の位置を % で指定する。offsetTop/offsetLeft は zoom の影響で
+  // ページ内座標とずれ、縦線が列の中央に寄って QR を切る位置に
+  // 出てしまったため使わない。% は zoom の影響を受けない。
+  // ページに p-4 の余白を付け、その中に長さ14px・太さ2pxの黒線を置く
+  // （borderで描くので印刷時も出る）。
   const [cutMarks, setCutMarks] = useState<Record<number, { h: number[]; v: number[] }>>({});
   const cutMarksRef = useRef(cutMarks);
   useLayoutEffect(() => {
@@ -105,26 +109,42 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
       const next: Record<number, { h: number[]; v: number[] }> = {};
       root.querySelectorAll('.label-print-page').forEach((pageEl, pageIdx) => {
         const page = pageEl as HTMLElement;
+        const pageRect = page.getBoundingClientRect();
+        if (pageRect.width === 0 || pageRect.height === 0) return;
         const cells = Array.from(page.querySelectorAll('.label-print-cell')) as HTMLElement[];
         if (cells.length === 0) return;
-        const rowTops = [...new Set(cells.map((c) => c.offsetTop))].sort((a, b) => a - b);
-        const rowBottoms = rowTops.map((top) =>
-          Math.max(...cells.filter((c) => c.offsetTop === top).map((c) => c.offsetTop + c.offsetHeight))
+        // 行：同じ top（四捨五入でグルーピング）のセルを1行とする。
+        const rowTops = [...new Set(cells.map((c) => Math.round(c.getBoundingClientRect().top)))].sort(
+          (a, b) => a - b
         );
+        const rowBounds = rowTops.map((top) => {
+          const cs = cells.filter((c) => Math.round(c.getBoundingClientRect().top) === top);
+          return {
+            top,
+            bottom: Math.max(...cs.map((c) => c.getBoundingClientRect().bottom)),
+          };
+        });
         const h = [
-          rowTops[0],
-          ...rowTops.slice(1).map((top, i) => (rowBottoms[i] + top) / 2),
-          rowBottoms[rowBottoms.length - 1],
-        ];
-        const colLefts = [...new Set(cells.map((c) => c.offsetLeft))].sort((a, b) => a - b);
-        const colRights = colLefts.map((left) =>
-          Math.max(...cells.filter((c) => c.offsetLeft === left).map((c) => c.offsetLeft + c.offsetWidth))
+          rowBounds[0].top,
+          ...rowBounds.slice(1).map((r, i) => (rowBounds[i].bottom + r.top) / 2),
+          rowBounds[rowBounds.length - 1].bottom,
+        ].map((y) => (y - pageRect.top) / pageRect.height);
+        // 列：同じ left のセルを1列とする。
+        const colLefts = [...new Set(cells.map((c) => Math.round(c.getBoundingClientRect().left)))].sort(
+          (a, b) => a - b
         );
+        const colBounds = colLefts.map((left) => {
+          const cs = cells.filter((c) => Math.round(c.getBoundingClientRect().left) === left);
+          return {
+            left,
+            right: Math.max(...cs.map((c) => c.getBoundingClientRect().right)),
+          };
+        });
         const v = [
-          colLefts[0],
-          ...colLefts.slice(1).map((left, i) => (colRights[i] + left) / 2),
-          colRights[colRights.length - 1],
-        ];
+          colBounds[0].left,
+          ...colBounds.slice(1).map((c, i) => (colBounds[i].right + c.left) / 2),
+          colBounds[colBounds.length - 1].right,
+        ].map((x) => (x - pageRect.left) / pageRect.width);
         next[pageIdx] = { h, v };
       });
       // 変わったときだけ state を更新する（毎レンダーの無限ループ防止）。
@@ -174,7 +194,7 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
                     className={`label-print-cell relative p-2 flex items-center bg-white transition break-inside-avoid ${
                       isCut
                         ? ''
-                        : 'border-2 border-solid border-slate-500'
+                        : 'border-[3px] border-solid border-slate-500'
                     } ${
                       pureQrOnly ? 'justify-center p-3' : 'gap-2'
                     } ${
@@ -233,30 +253,59 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
           })}
             </div>
             {/* 裁断線（トンボ）：裁断用だけ、ページの余白に切断位置を示す黒線を置く。
-                ラベル自体には線を引かない。borderで描くので印刷時も出る。 */}
+                ラベル自体には線を引かない。borderで描くので印刷時も出る。
+                位置はページに対する割合（%）で指定する（zoom の影響を受けない）。 */}
             {isCut && cutMarks[pageIdx] && (
               <>
-                {cutMarks[pageIdx].h.map((y, i) => (
+                {cutMarks[pageIdx].h.map((fy, i) => (
                   <React.Fragment key={`h-${i}`}>
                     <span
                       className="absolute pointer-events-none"
-                      style={{ left: 1, top: y - 1, width: 14, height: 0, borderTop: '2px solid #000' }}
+                      style={{
+                        left: 1,
+                        top: `${(fy * 100).toFixed(3)}%`,
+                        transform: 'translateY(-1px)',
+                        width: 14,
+                        height: 0,
+                        borderTop: '2px solid #000',
+                      }}
                     />
                     <span
                       className="absolute pointer-events-none"
-                      style={{ right: 1, top: y - 1, width: 14, height: 0, borderTop: '2px solid #000' }}
+                      style={{
+                        right: 1,
+                        top: `${(fy * 100).toFixed(3)}%`,
+                        transform: 'translateY(-1px)',
+                        width: 14,
+                        height: 0,
+                        borderTop: '2px solid #000',
+                      }}
                     />
                   </React.Fragment>
                 ))}
-                {cutMarks[pageIdx].v.map((x, i) => (
+                {cutMarks[pageIdx].v.map((fx, i) => (
                   <React.Fragment key={`v-${i}`}>
                     <span
                       className="absolute pointer-events-none"
-                      style={{ left: x - 1, top: 1, width: 0, height: 14, borderLeft: '2px solid #000' }}
+                      style={{
+                        left: `${(fx * 100).toFixed(3)}%`,
+                        transform: 'translateX(-1px)',
+                        top: 1,
+                        width: 0,
+                        height: 14,
+                        borderLeft: '2px solid #000',
+                      }}
                     />
                     <span
                       className="absolute pointer-events-none"
-                      style={{ left: x - 1, bottom: 1, width: 0, height: 14, borderLeft: '2px solid #000' }}
+                      style={{
+                        left: `${(fx * 100).toFixed(3)}%`,
+                        transform: 'translateX(-1px)',
+                        bottom: 1,
+                        width: 0,
+                        height: 14,
+                        borderLeft: '2px solid #000',
+                      }}
                     />
                   </React.Fragment>
                 ))}

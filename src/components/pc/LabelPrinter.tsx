@@ -237,7 +237,7 @@ export const LabelPrinter: React.FC = () => {
             if (labelStyle === 'indoor') {
               ctx.save();
               ctx.strokeStyle = '#64748b';
-              ctx.lineWidth = 1.5;
+              ctx.lineWidth = 3;
               ctx.setLineDash([]);
               ctx.strokeRect(x + 6, y + 6, cellWidth - 12, cellHeight - 12);
               ctx.restore();
