@@ -93,12 +93,15 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
   // 裁断用だけ、ページの余白に裁断線を入れる。線の位置はラベルの境界
   // （各行の上端・行間の中央・最下行の下端、各列の左端・列間の中央・
   // 最終列の右端）に合わせる。行の高さは内容で変わるため実測で求める。
-  // 実測は getBoundingClientRect でページに対する割合（0〜1）として求め、
-  // 線の位置を % で指定する。offsetTop/offsetLeft は zoom の影響で
-  // ページ内座標とずれ、縦線が列の中央に寄って QR を切る位置に
-  // 出てしまったため使わない。% は zoom の影響を受けない。
+  // 横線の位置はページ上端からのレイアウト px で持つ（% ではない）。
+  // % にすると印刷時にページ高さが画面の 297mm から内容高さまで縮み
+  // （@media print で min-height: 0）、横線が上へ圧縮されて
+  // 行の境界からずれる。px なら画面・印刷どちらでも同じ位置。
+  // 縦線はページ幅に対する割合（%）のまま。ページ幅は画面・印刷とも
+  // 210mm で変わらず、印刷プレビューでも列の境界に合うことを確認済み。
   // ページに p-4 の余白を付け、その中に長さ14px・太さ2pxの黒線を置く
   // （borderで描くので印刷時も出る）。
+  // cutMarks[pageIdx].h はレイアウト px、v はページ幅に対する割合（0〜1）。
   const [cutMarks, setCutMarks] = useState<Record<number, { h: number[]; v: number[] }>>({});
   const cutMarksRef = useRef(cutMarks);
   useLayoutEffect(() => {
@@ -106,6 +109,7 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
     const root = containerRef.current;
     if (!root) return;
     const measure = () => {
+      const isPrint = window.matchMedia('print').matches;
       const next: Record<number, { h: number[]; v: number[] }> = {};
       root.querySelectorAll('.label-print-page').forEach((pageEl, pageIdx) => {
         const page = pageEl as HTMLElement;
@@ -124,11 +128,17 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
             bottom: Math.max(...cs.map((c) => c.getBoundingClientRect().bottom)),
           };
         });
-        const h = [
+        // 横線：ページ上端からのレイアウト px。画面の zoom を割って戻す。
+        const zoom = pageRect.width / A4_WIDTH_PX;
+        const hPx = [
           rowBounds[0].top,
           ...rowBounds.slice(1).map((r, i) => (rowBounds[i].bottom + r.top) / 2),
           rowBounds[rowBounds.length - 1].bottom,
-        ].map((y) => (y - pageRect.top) / pageRect.height);
+        ].map((y) => (y - pageRect.top) / zoom);
+        // 印刷中に再計測が走っても、印刷時のページ幅は auto のため
+        // zoom が正しく求まらない。横線の位置は画面で測った値を保つ。
+        const prevH = cutMarksRef.current[pageIdx]?.h;
+        const h = isPrint && prevH && prevH.length === hPx.length ? prevH : hPx;
         // 列：同じ left のセルを1列とする。
         const colLefts = [...new Set(cells.map((c) => Math.round(c.getBoundingClientRect().left)))].sort(
           (a, b) => a - b
@@ -254,16 +264,17 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
             </div>
             {/* 裁断線（トンボ）：裁断用だけ、ページの余白に切断位置を示す黒線を置く。
                 ラベル自体には線を引かない。borderで描くので印刷時も出る。
-                位置はページに対する割合（%）で指定する（zoom の影響を受けない）。 */}
+                横線の位置はページ上端からのレイアウト px（印刷でもずれない）。
+                縦線の位置はページ幅に対する割合（%）。 */}
             {isCut && cutMarks[pageIdx] && (
               <>
-                {cutMarks[pageIdx].h.map((fy, i) => (
+                {cutMarks[pageIdx].h.map((yPx, i) => (
                   <React.Fragment key={`h-${i}`}>
                     <span
                       className="absolute pointer-events-none"
                       style={{
                         left: 1,
-                        top: `${(fy * 100).toFixed(3)}%`,
+                        top: yPx,
                         transform: 'translateY(-1px)',
                         width: 14,
                         height: 0,
@@ -274,7 +285,7 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
                       className="absolute pointer-events-none"
                       style={{
                         right: 1,
-                        top: `${(fy * 100).toFixed(3)}%`,
+                        top: yPx,
                         transform: 'translateY(-1px)',
                         width: 14,
                         height: 0,
