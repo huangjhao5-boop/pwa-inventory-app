@@ -179,6 +179,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   viewMode: 'FIELD',
   autoTorch: false,
   requirePcApprovalForInbound: true,
+  leadTimeDays: 7,
   geminiApiKey: '',
 };
 
