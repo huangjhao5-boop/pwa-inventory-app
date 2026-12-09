@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ItemMaster, LabelLayout } from '../../types/inventory';
 import { QRCodeSVG } from 'qrcode.react';
-import { Scissors } from 'lucide-react';
 
 export type LabelStyle = 'indoor' | 'cut';
 
@@ -9,8 +8,8 @@ interface LabelSheetPreviewProps {
   items: { item: ItemMaster; printCount: number }[];
   layout: LabelLayout;
   pureQrOnly?: boolean;
-  // 室内用：今までの破線枠＋ハサミマーク付きラベル。
-  // 裁断用：ラベルごとの外枠なし、境界にだけ破線の裁断線を引く。
+  // 室内用：実線の枠で各ラベルを囲む（ハサミマークなし）。
+  // 裁断用：枠も線もなし、QRと文字だけ。ラベル同士の隙間が切り分けの目安になる。
   labelStyle?: LabelStyle;
 }
 
@@ -38,9 +37,8 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
 
   const is24 = layout === 'A-ONE-24';
   const is44 = layout === 'A-ONE-44';
-  // 裁断用：ラベルごとの外枠をなくし、境界にだけ破線の裁断線を引く。
-  // グリッドの隙間を0にして、セル右・下の境界線とグリッド左・上の
-  // 境界線で格子を描く（境界1本につき線は1本だけ。2重線にならない）。
+  // 裁断用：枠も線もなし。ラベル同士の隙間が切り分けの目安になる。
+  // 室内用は実線の枠（角は直角で格子状）、破線・ハサミマークは付けない。
   const isCut = labelStyle === 'cut';
 
   // ─── A4実寸プレビュー ───
@@ -108,11 +106,7 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
               <div className="label-print-page relative">
             {/* Printable Grid */}
             <div
-              className={`grid ${
-                isCut
-                  ? 'gap-0 border-l border-t border-dashed border-slate-500'
-                  : 'gap-2 sm:gap-2.5'
-              } ${
+              className={`grid gap-2 sm:gap-2.5 ${
                 is24
                   ? 'grid-cols-2 sm:grid-cols-3'
                   : is44
@@ -127,24 +121,14 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
                     key={idx}
                     className={`label-print-cell relative p-2 flex items-center bg-white transition break-inside-avoid ${
                       isCut
-                        ? 'border-r border-b border-dashed border-slate-500'
-                        : 'border-2 border-dashed border-slate-400/90 rounded-lg'
+                        ? ''
+                        : 'border-2 border-solid border-slate-500'
                     } ${
                       pureQrOnly ? 'justify-center p-3' : 'gap-2'
                     } ${
                       is24 ? 'min-h-[95px]' : is44 ? 'min-h-[75px]' : 'min-h-[110px]'
                     }`}
                   >
-                {/* ✂️ Corner Cutting Mark Guide（室内用のみ。裁断用は境界線だけなので付けない） */}
-                {!isCut && (
-                  <span
-                    className="absolute -top-2 -left-1 text-[10px] text-slate-400 bg-white px-0.5 leading-none select-none print:text-slate-500 flex items-center gap-0.5 pointer-events-none"
-                    title="キリトリ線"
-                  >
-                    <Scissors className="w-2.5 h-2.5 text-slate-400 rotate-90" />
-                  </span>
-                )}
-
                 {/* Pure QR code */}
                 <div className="shrink-0 bg-white p-0.5 flex flex-col items-center justify-center">
                   <QRCodeSVG
