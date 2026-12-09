@@ -24,7 +24,7 @@ export const LabelPrinter: React.FC = () => {
   const { items, addToast } = useInventory();
   const [layout, setLayout] = useState<LabelLayout>('A-ONE-24');
   const [pureQrOnly, setPureQrOnly] = useState<boolean>(true); // ユーザー要望によりデフォルトはQRコード単体（文字なし）
-  // ラベル様式：室内用＝実線の枠で囲む、裁断用＝枠も線もなし。印刷前に選ぶ。
+  // ラベル様式：室内用＝実線の枠で囲む、裁断用＝ラベルに線なし＋ページ余白に裁断線（トンボ）。印刷前に選ぶ。
   const [labelStyle, setLabelStyle] = useState<LabelStyle>('indoor');
   const [isExportingImage, setIsExportingImage] = useState(false);
 
@@ -251,6 +251,29 @@ export const LabelPrinter: React.FC = () => {
 
       await Promise.all(promises);
 
+      // 裁断用：ページの余白に裁断線（トンボ）を描く。
+      // ラベル自体には線を引かない。左右の余白に横の切断位置、
+      // 上下の余白に縦の切断位置を示す（各行・各列の境界に対応）。
+      if (labelStyle === 'cut') {
+        ctx.save();
+        ctx.fillStyle = '#000000';
+        const markLen = 20;
+        const markThick = 3;
+        // 横の切断位置（左右の余白）
+        for (let r = 0; r <= rows; r++) {
+          const y = padding + r * cellHeight;
+          ctx.fillRect(2, y - markThick / 2, markLen, markThick);
+          ctx.fillRect(canvas.width - 2 - markLen, y - markThick / 2, markLen, markThick);
+        }
+        // 縦の切断位置（上下の余白）
+        for (let c = 0; c <= cols; c++) {
+          const x = padding + c * cellWidth;
+          ctx.fillRect(x - markThick / 2, 2, markThick, markLen);
+          ctx.fillRect(x - markThick / 2, canvas.height - 2 - markLen, markThick, markLen);
+        }
+        ctx.restore();
+      }
+
       // PNG ダウンロード
       const pngUrl = canvas.toDataURL('image/png');
       const a = document.createElement('a');
@@ -450,7 +473,7 @@ export const LabelPrinter: React.FC = () => {
             <p className="text-[11px] text-slate-400">
               {labelStyle === 'indoor'
                 ? '実線の枠で囲んだラベル（そのまま使う用）'
-                : '枠も線もなし、QRと文字だけ（切り分け用）'}
+                : 'ラベルに枠なし。ページの余白に切り分け用の線を入れる（尺を当てて切る用）'}
             </p>
           </div>
 
