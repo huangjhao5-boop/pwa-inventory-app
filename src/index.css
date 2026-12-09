@@ -22,17 +22,19 @@
 
 /* ラベル印刷プレビュー：画面ではA4実寸（210×297mm）の縮小表示にする。
    容器幅に合わせて均一に縮小する（--page-scale は LabelSheetPreview が設定）。
-   印刷時は @media print 側で transform・固定高さを外す。 */
+   transform: scale() だとページ全体がビットマップとして縮小され、
+   2pxの実線枠の角がにじんで丸く見えるため、画面では zoom を使う。
+   zoom はレイアウト自体を縮小するので、枠の角が直角のままくっきり出る。
+   印刷時は @media print 側で zoom・固定高さを外す。 */
 .label-print-page-outer {
-  height: calc(1123px * var(--page-scale, 1));
-  overflow: hidden;
+  height: auto;
+  overflow: visible;
 }
 
 .label-print-page {
   width: 210mm;
   min-height: 297mm;
-  transform: scale(var(--page-scale, 1));
-  transform-origin: top left;
+  zoom: var(--page-scale, 1);
 }
 
 /* Print CSS */
@@ -74,7 +76,7 @@
     break-after: auto;
   }
 
-  /* 印刷時はA4実寸のtransform・固定高さを外し、自然な流れで出す */
+  /* 印刷時はA4実寸のzoom・固定高さを外し、自然な流れで出す */
   .label-print-page-outer {
     height: auto !important;
     overflow: visible !important;
@@ -83,6 +85,7 @@
   .label-print-page {
     width: auto !important;
     min-height: 0 !important;
+    zoom: 1 !important;
     transform: none !important;
   }
 

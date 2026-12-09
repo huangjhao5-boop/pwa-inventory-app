@@ -46,7 +46,7 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
   // 今までは画面幅いっぱいに広がっていたため、見た目と印刷結果が違い、
   // 印刷時に強制的に縮小されてレイアウトが変わって見えた。
   // 各ページを210mm幅で描き、容器幅に合わせて均一に縮小する。
-  // 印刷時はtransformを外し、印刷可能幅いっぱい（190mm）で出す。
+  // 印刷時はzoomを外し、印刷可能幅いっぱい（190mm）で出す。
   const A4_WIDTH_PX = 794; // 210mm @96dpi
   const containerRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
