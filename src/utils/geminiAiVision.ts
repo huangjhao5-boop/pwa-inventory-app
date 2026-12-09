@@ -1,10 +1,19 @@
 import { ItemMaster, UnitConversion } from '../types/inventory';
 import { OcrHelper } from './ocrHelper';
 import { VisualKnowledgeService } from './visualKnowledgeService';
+import { decodeQrFromImage, extractItemCodeFromQr } from './qrPhotoDecoder';
+
+export interface RecognitionCandidate {
+  item: ItemMaster;
+  confidenceScore: number;
+  reason: string;
+}
 
 export interface AiVisionResult {
-  source: 'LEARNED_MEMORY' | 'IMAGE_MATCH' | 'GEMINI_AI' | 'LOCAL_OCR';
+  source: 'LEARNED_MEMORY' | 'IMAGE_MATCH' | 'GEMINI_AI' | 'LOCAL_OCR' | 'QR_CODE' | 'OCR_SPEC';
   matchedExistingItem?: ItemMaster;
+  /** 自動採用できなかった場合の上位候補（手動選択用） */
+  candidates?: RecognitionCandidate[];
   suggestedName?: string;
   suggestedSpec?: string;
   suggestedSupplier?: string;
@@ -145,38 +154,186 @@ ${JSON.stringify(inventoryCatalog, null, 2)}
   }
 
   /**
-   * 総合スマート認識エンジン：
-   * 1. 過去のユーザー修正・指導記憶（Visual Knowledge Bank）完全照合
-   * 2. Gemini AI マルチモーダル視覚認識（有効な API キー設定時）
-   * 3. 高精度電工 OCR + 特徴トークンによる全データベース検索照合
+   * OCR テキストから型番らしいトークンを抽出する（正規化済み・重複なし）。
+   * 型番は「英字と数字の両方を含む」と定義する。
+   * 連結型番（ハイフン等あり）は 3 文字以上、単独トークンは 4 文字以上とし、
+   * 短い文字列の偶然一致（例：M4、5A、日付 2026-12-09）を防ぐ。
+   * ハイフン・下線・ドット・スラッシュの有無は正規化で吸収する。
+   */
+  private static extractModelTokens(rawText: string): string[] {
+    if (!rawText) return [];
+    const tokens = new Set<string>();
+    const upper = rawText.toUpperCase();
+    // ハイフン等で連結された型番（TM-1M8-M0、R2-4、AB-150-W 等）
+    const linked = upper.match(/[A-Z0-9]+(?:[-_./][A-Z0-9]+)+/g) || [];
+    for (const t of linked) {
+      const norm = t.replace(/[-_./\s]/g, '');
+      if (norm.length >= 3 && /[A-Z]/.test(norm) && /\d/.test(norm)) tokens.add(norm);
+    }
+    // 単独トークン（BOXTM401 等）
+    for (const t of upper.split(/[^A-Z0-9]+/)) {
+      if (t.length >= 4 && /[A-Z]/.test(t) && /\d/.test(t)) tokens.add(t);
+    }
+    return [...tokens];
+  }
+
+  private static normalizeCodeOrSpec(value: string): string {
+    return value.toUpperCase().replace(/[-_./\s]/g, '');
+  }
+
+  /**
+   * 品目マスタの code / spec と OCR 型番トークンの完全一致（正規化後イコール）。
+   * 曖昧な部分一致・スコア推測は使わない。
+   */
+  private static findExactSpecMatches(items: ItemMaster[], rawText: string): ItemMaster[] {
+    const tokenSet = new Set(this.extractModelTokens(rawText));
+    if (tokenSet.size === 0) return [];
+    const matched: ItemMaster[] = [];
+    for (const item of items) {
+      const codeNorm = this.normalizeCodeOrSpec(item.code || '');
+      const specNorm = this.normalizeCodeOrSpec(item.spec || '');
+      if (
+        (codeNorm.length >= 3 && tokenSet.has(codeNorm)) ||
+        (specNorm.length >= 3 && tokenSet.has(specNorm))
+      ) {
+        matched.push(item);
+      }
+    }
+    return matched;
+  }
+
+  /**
+   * 総合スマート認識エンジン（AI 不要でも完結する層構成）：
+   * 0. QRコード（自社ラベル INV:v1:CODE、決定的）
+   * 1. 学習記憶（写真特徴・ランク付き、1位と2位のマージン判定）
+   * 2. 型番 OCR 完全一致（決定的）
+   * 3. Gemini AI マルチモーダル視覚認識（有効な API キー設定時のみ）
+   * 4. ローカル電工 OCR + 特徴トークンによる全データベース検索照合
+   * 5. ローカル OCR フォールバック（推測）
    */
   static async smartRecognize(
     imageBase64: string,
     existingItems: ItemMaster[],
     apiKey?: string
   ): Promise<AiVisionResult> {
-    // ─── TIER 1: 学習記憶（過去に先生が指導した正解）との完全照合 ───
-    const learnedMatch = await VisualKnowledgeService.findBestMatch(imageBase64, undefined, existingItems);
-    if (learnedMatch.matchedEntry && learnedMatch.confidenceScore >= 50) {
-      const entry = learnedMatch.matchedEntry;
-      const units = OcrHelper.inferUnits(entry.name, entry.spec || '', entry.baseUnit || '');
+    // ─── TIER 0: QRコード（自社ラベル、決定的・最優先）───
+    try {
+      const qrText = await decodeQrFromImage(imageBase64);
+      const qrCode = qrText ? extractItemCodeFromQr(qrText) : null;
+      if (qrCode) {
+        const qrItem = existingItems.find((i) => i.code.toUpperCase() === qrCode);
+        if (qrItem) {
+          const units = OcrHelper.inferUnits(qrItem.name, qrItem.spec || '', qrItem.baseUnit || '');
+          return {
+            source: 'QR_CODE',
+            matchedExistingItem: qrItem,
+            suggestedName: qrItem.name,
+            suggestedSpec: qrItem.spec,
+            suggestedSupplier: qrItem.supplier,
+            suggestedCategory: qrItem.category,
+            suggestedBaseUnit: qrItem.baseUnit,
+            suggestedConversions: qrItem.unitConversions || units.conversions,
+            suggestedBoxName: qrItem.location,
+            confidenceScore: 99,
+            rawAnalysis: `QRコード照合: ${qrCode}`,
+            candidateTokens: [qrCode],
+          };
+        }
+      }
+    } catch {
+      // QR 読み取り失敗は次の層へ（エラーにしない）
+    }
+
+    // ─── TIER 1: 学習記憶（写真特徴・ランク付き、マージン判定）───
+    // 自動採用条件：1位スコア 55 点以上 かつ 2位との差 15 点以上。
+    // 差が小さい場合は誤認防止のため自動採用せず、候補を提示して手動選択へ。
+    const ranked = await VisualKnowledgeService.findRankedMatches(
+      imageBase64,
+      undefined,
+      existingItems
+    );
+    const best = ranked[0];
+    const second = ranked[1];
+    if (best && best.score >= 55 && best.item) {
+      const margin = second ? best.score - second.score : Number.POSITIVE_INFINITY;
+      if (margin >= 15) {
+        const entry = best.entry;
+        const units = OcrHelper.inferUnits(entry.name, entry.spec || '', entry.baseUnit || '');
+        return {
+          source: 'LEARNED_MEMORY',
+          matchedExistingItem: best.item,
+          suggestedName: entry.name,
+          suggestedSpec: entry.spec,
+          suggestedSupplier: entry.supplier,
+          suggestedCategory: entry.category || '制御盤パーツ',
+          suggestedBaseUnit: entry.baseUnit || units.baseUnit,
+          suggestedConversions: units.conversions,
+          suggestedBoxName: entry.boxName || '盤内資材 (D-01)',
+          confidenceScore: Math.max(95, Math.min(99, best.score)),
+          rawAnalysis: `🧠 現場AI学習記憶と一致: ${entry.name}（Hamming距離 ${best.hammingDistance}/64）`,
+          candidateTokens: entry.featureTokens,
+        };
+      }
       return {
         source: 'LEARNED_MEMORY',
-        matchedExistingItem: learnedMatch.matchedItem || undefined,
-        suggestedName: entry.name,
-        suggestedSpec: entry.spec,
-        suggestedSupplier: entry.supplier,
-        suggestedCategory: entry.category || '制御盤パーツ',
-        suggestedBaseUnit: entry.baseUnit || units.baseUnit,
-        suggestedConversions: units.conversions,
-        suggestedBoxName: entry.boxName || '盤内資材 (D-01)',
-        confidenceScore: Math.max(95, learnedMatch.confidenceScore),
-        rawAnalysis: `🧠 現場AI学習記憶と一致: ${entry.name}`,
-        candidateTokens: entry.featureTokens,
+        suggestedCategory: '制御盤パーツ',
+        suggestedBaseUnit: '個',
+        confidenceScore: best.score,
+        rawAnalysis: '学習記憶の候補が複数接近しています。手動で選択してください。',
+        candidateTokens: best.entry.featureTokens,
+        candidates: ranked
+          .filter((r) => r.item)
+          .map((r) => ({
+            item: r.item as ItemMaster,
+            confidenceScore: r.score,
+            reason: `スコア ${r.score}・Hamming距離 ${r.hammingDistance}/64`,
+          })),
       };
     }
 
-    // ─── TIER 2: Gemini 1.5 Multi-Modal AI 判定（APIキー設定時） ───
+    // ─── OCR は1回だけ実行し、型番完全一致・ファジー照合・フォールバックで使い回す ───
+    const ocrResult = await OcrHelper.recognizeImage(imageBase64);
+    const ocrTokens = VisualKnowledgeService.extractTokens(ocrResult.rawText);
+    const upperOcr = (ocrResult.rawText || '').toUpperCase();
+
+    // ─── TIER 2: 型番 OCR 完全一致（決定的・AI不要）───
+    const exactMatches = this.findExactSpecMatches(existingItems, ocrResult.rawText);
+    if (exactMatches.length === 1) {
+      const item = exactMatches[0];
+      const units = OcrHelper.inferUnits(item.name, item.spec || '', item.baseUnit || '');
+      return {
+        source: 'OCR_SPEC',
+        matchedExistingItem: item,
+        suggestedName: item.name,
+        suggestedSpec: item.spec,
+        suggestedSupplier: item.supplier,
+        suggestedCategory: item.category,
+        suggestedBaseUnit: item.baseUnit,
+        suggestedConversions: item.unitConversions || units.conversions,
+        suggestedBoxName: item.location,
+        confidenceScore: 98,
+        rawAnalysis: `型番OCR完全一致: ${item.spec || item.code}`,
+        candidateTokens: ocrTokens,
+      };
+    }
+    if (exactMatches.length > 1) {
+      return {
+        source: 'OCR_SPEC',
+        suggestedCategory: '制御盤パーツ',
+        suggestedBaseUnit: '個',
+        confidenceScore: 90,
+        rawAnalysis: '型番が複数の品目に完全一致しました。手動で選択してください。',
+        candidateTokens: ocrTokens,
+        candidates: exactMatches.map((item) => ({
+          item,
+          confidenceScore: 98,
+          reason: `型番完全一致: ${item.spec || item.code}`,
+        })),
+      };
+    }
+
+    // ─── TIER 3: Gemini 1.5 Multi-Modal AI 判定（APIキー設定時） ───
+    // キー未設定の場合は静かにスキップし、エラーも出さない。
     if (apiKey && apiKey.trim().startsWith('AIza') && apiKey.trim().length > 20) {
       const aiResult = await this.analyzeWithGemini(imageBase64, apiKey.trim(), existingItems);
       if (aiResult) {
@@ -193,11 +350,7 @@ ${JSON.stringify(inventoryCatalog, null, 2)}
       }
     }
 
-    // ─── TIER 3: ローカル電工 OCR + データベース全品目類似度照合 ───
-    const ocrResult = await OcrHelper.recognizeImage(imageBase64);
-    const ocrTokens = VisualKnowledgeService.extractTokens(ocrResult.rawText);
-    const upperOcr = (ocrResult.rawText || '').toUpperCase();
-
+    // ─── TIER 4: ローカル電工 OCR + データベース全品目類似度照合 ───
     let bestMatchedItem: ItemMaster | null = null;
     let highestScore = 0;
 
@@ -259,7 +412,7 @@ ${JSON.stringify(inventoryCatalog, null, 2)}
       };
     }
 
-    // ─── TIER 4: ローカル OCR フォールバック ───
+    // ─── TIER 5: ローカル OCR フォールバック ───
     return {
       source: 'LOCAL_OCR',
       suggestedName: ocrResult.suggestedName || (upperOcr.includes('BOX') ? '中継端子ボックス' : undefined),
