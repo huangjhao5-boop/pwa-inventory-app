@@ -2,6 +2,16 @@ import { ItemMaster, VisualKnowledgeEntry } from '../types/inventory';
 
 const STORAGE_KEY = 'pwa_inventory_visual_knowledge_bank';
 
+export interface RankedVisualMatch {
+  entry: VisualKnowledgeEntry;
+  /** findBestMatch と同一の採点（0〜。55 以上が採用ライン） */
+  score: number;
+  /** dHash の不一致ビット数（0〜64）。ハッシュが無効な場合は -1 */
+  hammingDistance: number;
+  /** 視覚類似度（0〜1）。ハッシュが無効な場合は 0 */
+  visualSimilarity: number;
+}
+
 export class VisualKnowledgeService {
   private static cache: VisualKnowledgeEntry[] | null = null;
 
@@ -148,31 +158,23 @@ export class VisualKnowledgeService {
   }
 
   /**
-   * 撮影画像とOCRテキストから、過去の学習データをもとに最適品目を予測照合
-   * （視覚ハッシュ単体での誤一致を防止し、型番・文字情報と複合判定）
+   * 全エントリを採点し、スコア順（降順）に並べた一覧を返す。
+   * 採点ロジックは従来の findBestMatch と同一。
+   * Hamming 距離（dHash 不一致ビット数）も同時に算出し、
+   * 1位と2位の差で自動採用してよいかを呼び出し元が判定できるようにする。
    */
-  static async findBestMatch(
+  private static async scoreAllEntries(
     capturedImageBase64: string,
-    rawOcrText?: string,
-    existingItems?: ItemMaster[]
-  ): Promise<{
-    matchedEntry: VisualKnowledgeEntry | null;
-    matchedItem: ItemMaster | null;
-    confidenceScore: number;
-    explanation: string;
-  }> {
+    rawOcrText?: string
+  ): Promise<RankedVisualMatch[]> {
     const bank = this.getKnowledgeBank();
-    if (bank.length === 0) {
-      return { matchedEntry: null, matchedItem: null, confidenceScore: 0, explanation: '' };
-    }
+    if (bank.length === 0) return [];
 
     const currentHash = await this.extractColorHash(capturedImageBase64);
     const upperOcr = (rawOcrText || '').toUpperCase();
     const queryTokens = this.extractTokens(rawOcrText || '');
 
-    let bestScore = 0;
-    let bestEntry: VisualKnowledgeEntry | null = null;
-    let bestReason = '';
+    const scored: RankedVisualMatch[] = [];
 
     for (const entry of bank) {
       let score = 0;
@@ -222,15 +224,18 @@ export class VisualKnowledgeService {
         score += Math.min(30, matchedTokens * 10);
       }
 
-      // 5. 視覚ハッシュ類似度 (写真の背景色・明度)
+      // 5. 視覚ハッシュ類似度 (写真の背景色・明度) + Hamming 距離
       // 重要：文字・型番が一致している場合のみ視覚類似度をフル加算。文字が一致しない場合は上限15点に制限
+      let hammingDistance = -1;
+      let visualSimilarity = 0;
       if (currentHash && entry.colorHash) {
         let diffBits = 0;
         const len = Math.min(currentHash.length, entry.colorHash.length);
         for (let i = 0; i < len; i++) {
           if (currentHash[i] !== entry.colorHash[i]) diffBits++;
         }
-        const visualSimilarity = 1 - diffBits / len;
+        hammingDistance = diffBits;
+        visualSimilarity = 1 - diffBits / len;
         if (isExactImage || hasSpecMatch || hasNameOrSupplierMatch) {
           score += visualSimilarity * 30;
         } else {
@@ -241,27 +246,72 @@ export class VisualKnowledgeService {
       // 6. 学習頻度ボーナス
       score += Math.min(10, (entry.matchCount || 1) * 2);
 
-      if (score > bestScore) {
-        bestScore = score;
-        bestEntry = entry;
-        bestReason = `学習記憶と一致 (確信度: ${Math.min(99, Math.round(score))}%)`;
-      }
+      scored.push({ entry, score, hammingDistance, visualSimilarity });
     }
 
+    scored.sort((a, b) => b.score - a.score);
+    return scored;
+  }
+
+  /**
+   * 撮影画像とOCRテキストから、過去の学習データをもとに最適品目を予測照合
+   * （視覚ハッシュ単体での誤一致を防止し、型番・文字情報と複合判定）
+   */
+  static async findBestMatch(
+    capturedImageBase64: string,
+    rawOcrText?: string,
+    existingItems?: ItemMaster[]
+  ): Promise<{
+    matchedEntry: VisualKnowledgeEntry | null;
+    matchedItem: ItemMaster | null;
+    confidenceScore: number;
+    explanation: string;
+  }> {
+    const ranked = await this.scoreAllEntries(capturedImageBase64, rawOcrText);
+    const best = ranked[0];
+
     // 文字または画像が実質的に一致した場合のみ（最低55点以上）
-    if (bestScore >= 55 && bestEntry) {
+    if (best && best.score >= 55) {
+      const bestEntry = best.entry;
       const correspondingItem =
         existingItems?.find((i) => i.code === bestEntry?.itemCode) || null;
 
       return {
         matchedEntry: bestEntry,
         matchedItem: correspondingItem,
-        confidenceScore: Math.min(99, Math.round(Math.max(90, bestScore))),
-        explanation: bestReason,
+        confidenceScore: Math.min(99, Math.round(Math.max(90, best.score))),
+        explanation: `学習記憶と一致 (確信度: ${Math.min(99, Math.round(best.score))}%)`,
       };
     }
 
     return { matchedEntry: null, matchedItem: null, confidenceScore: 0, explanation: '' };
+  }
+
+  /**
+   * 写真特徴照合の候補一覧（スコア順）を返す。
+   * 呼び出し元は 1位のスコアと 2位との差（マージン）を見て、
+   * 自動採用するか手動選択に回すかを判定する。
+   * 品目マスタと対応付けた候補（上位3件まで）を返す。
+   */
+  static async findRankedMatches(
+    capturedImageBase64: string,
+    rawOcrText?: string,
+    existingItems?: ItemMaster[]
+  ): Promise<Array<{
+    entry: VisualKnowledgeEntry;
+    item: ItemMaster | null;
+    score: number;
+    hammingDistance: number;
+    visualSimilarity: number;
+  }>> {
+    const ranked = await this.scoreAllEntries(capturedImageBase64, rawOcrText);
+    return ranked.slice(0, 3).map((r) => ({
+      entry: r.entry,
+      item: existingItems?.find((i) => i.code === r.entry.itemCode) || null,
+      score: Math.round(r.score),
+      hammingDistance: r.hammingDistance,
+      visualSimilarity: r.visualSimilarity,
+    }));
   }
 
   /**

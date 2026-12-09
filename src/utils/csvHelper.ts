@@ -475,7 +475,7 @@ export class CsvHelper {
         result.push(current);
         current = '';
       } else {
-        result.push(char);
+        current += char;
       }
     }
     result.push(current);

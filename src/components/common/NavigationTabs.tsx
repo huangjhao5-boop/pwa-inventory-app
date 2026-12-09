@@ -49,8 +49,8 @@ export const NavigationTabs: React.FC = () => {
     <>
       {/* Desktop / Tablet Top Tabs */}
       <nav className="hidden md:block bg-slate-900/60 border-b border-slate-800 px-4 py-2">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-2">
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 overflow-x-auto min-w-0 flex-1">
             {currentTabs.map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.key;
@@ -58,7 +58,7 @@ export const NavigationTabs: React.FC = () => {
                 <button
                   key={tab.key}
                   onClick={() => setActiveTab(tab.key)}
-                  className={`relative flex items-center gap-2 px-4 py-2 rounded-2xl text-xs sm:text-sm font-black transition ${
+                  className={`relative flex items-center gap-2 px-4 py-2 rounded-2xl text-xs sm:text-sm font-black transition whitespace-nowrap shrink-0 ${
                     isActive
                       ? isFieldMode
                         ? 'bg-blue-600 text-white shadow-md shadow-blue-950'
@@ -78,7 +78,7 @@ export const NavigationTabs: React.FC = () => {
             })}
           </div>
 
-          <div className="text-xs text-slate-500 font-semibold">
+          <div className="text-xs text-slate-500 font-semibold shrink-0 whitespace-nowrap">
             {isFieldMode ? '🎯 現場作業モード' : '🖥️ PC 管理ダッシュボード'}
           </div>
         </div>

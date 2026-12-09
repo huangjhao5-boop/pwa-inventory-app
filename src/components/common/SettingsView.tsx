@@ -1,14 +1,11 @@
 import React, { useState } from 'react';
 import { useInventory } from '../../context/InventoryContext';
-import { LocalDatabaseService } from '../../services/db';
 import { cloudSync, DiagnosticResult } from '../../services/firebase';
 import {
   SlidersHorizontal,
   Volume2,
   Timer,
   User,
-  RotateCcw,
-  Database,
   Cloud,
   CheckCircle2,
   AlertCircle,
@@ -112,20 +109,6 @@ export const SettingsView: React.FC = () => {
     } catch (err: any) {
       setIsTestingCloud(false);
       addToast('error', `JSON 形式エラー: ${err.message}`);
-    }
-  };
-
-  const handleResetDemoData = async () => {
-    if (window.confirm('初期デモデータ（JIS端子、結束バンド等）を再構築しますか？')) {
-      const db = await (await import('../../services/db')).getDB();
-      const tx = db.transaction(['items', 'logs', 'offline_queue'], 'readwrite');
-      await tx.objectStore('items').clear();
-      await tx.objectStore('logs').clear();
-      await tx.objectStore('offline_queue').clear();
-      await tx.done;
-      await LocalDatabaseService.initSeedData();
-      await refreshData();
-      addToast('success', 'デモデータを再初期化しました');
     }
   };
 
@@ -438,20 +421,6 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
 
-        {/* Section 7: Database Reset */}
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-5 shadow-lg space-y-3">
-          <h3 className="font-bold text-sm text-slate-200 flex items-center gap-2">
-            <Database className="w-4 h-4 text-rose-400" />
-            <span>データベース初期化</span>
-          </h3>
-          <button
-            onClick={handleResetDemoData}
-            className="flex items-center gap-2 px-4 py-2 bg-rose-950/60 hover:bg-rose-900/80 text-rose-300 border border-rose-800/80 rounded-xl text-xs font-bold transition"
-          >
-            <RotateCcw className="w-4 h-4" />
-            <span>初期サンプルデータにリセット</span>
-          </button>
-        </div>
       </div>
     </div>
   );
