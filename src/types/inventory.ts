@@ -174,6 +174,7 @@ export interface AppSettings {
   viewMode: SystemViewMode;
   autoTorch: boolean;
   requirePcApprovalForInbound: boolean; // PC正式承認フローの有効化
+  leadTimeDays?: number;                 // 納期（日）。安全在庫の建議計算（過去90日の平均消耗 × 納期）で使用。既定 7 日。
   geminiApiKey?: string;                 // Gemini AI 画像認識用 APIキー
   firebaseConfig?: {
     apiKey: string;
