@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useInventory } from '../../context/InventoryContext';
 import { LabelLayout } from '../../types/inventory';
-import { LabelSheetPreview } from './LabelSheetPreview';
+import { LabelSheetPreview, LabelStyle } from './LabelSheetPreview';
 import {
   Printer,
   CheckSquare,
@@ -24,7 +24,8 @@ export const LabelPrinter: React.FC = () => {
   const { items, addToast } = useInventory();
   const [layout, setLayout] = useState<LabelLayout>('A-ONE-24');
   const [pureQrOnly, setPureQrOnly] = useState<boolean>(true); // ユーザー要望によりデフォルトはQRコード単体（文字なし）
-  const [showCutLines, setShowCutLines] = useState<boolean>(true); // ユーザー要望：裁断用キリトリ線
+  // ラベル様式：室内用＝今までの破線枠＋ハサミマーク付き、裁断用＝外枠なし・境界にだけ裁断線。印刷前に選ぶ。
+  const [labelStyle, setLabelStyle] = useState<LabelStyle>('indoor');
   const [isExportingImage, setIsExportingImage] = useState(false);
 
   // ─── 絞り込みフィルター状態 ───
@@ -232,8 +233,8 @@ export const LabelPrinter: React.FC = () => {
               }
             }
 
-            // ✂️ 裁断用キリトリ線（破線ガイド）を描画
-            if (showCutLines) {
+            // 室内用：裁断用キリトリ線（破線ガイド枠）を各ラベルに描画
+            if (labelStyle === 'indoor') {
               ctx.save();
               ctx.strokeStyle = '#94a3b8';
               ctx.lineWidth = 1.5;
@@ -249,6 +250,36 @@ export const LabelPrinter: React.FC = () => {
       });
 
       await Promise.all(promises);
+
+      // 裁断用：ラベルの外枠なし、境界にだけ破線の裁断線を引く（共有線は1本だけ）。
+      if (labelStyle === 'cut') {
+        const total = svgs.length;
+        ctx.save();
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        for (let r = 0; r < rows; r++) {
+          const cellsInRow = Math.min(cols, total - r * cols);
+          const yTop = padding + r * cellHeight;
+          const yBottom = yTop + cellHeight;
+          const xLeft = padding;
+          const xRight = padding + cellsInRow * cellWidth;
+          // 横線（行の上端・下端）
+          ctx.moveTo(xLeft, yTop);
+          ctx.lineTo(xRight, yTop);
+          ctx.moveTo(xLeft, yBottom);
+          ctx.lineTo(xRight, yBottom);
+          // 縦線（列の境界）
+          for (let c = 0; c <= cellsInRow; c++) {
+            const xLine = padding + c * cellWidth;
+            ctx.moveTo(xLine, yTop);
+            ctx.lineTo(xLine, yBottom);
+          }
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
 
       // PNG ダウンロード
       const pngUrl = canvas.toDataURL('image/png');
@@ -418,27 +449,38 @@ export const LabelPrinter: React.FC = () => {
             </p>
           </div>
 
-          {/* ✂️ Cutting Lines Toggle */}
-          <div className="bg-slate-950 p-3 rounded-2xl border border-slate-800 space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-                <Scissors className="w-3.5 h-3.5 text-amber-400" />
-                <span>✂️ 裁断用キリトリ線 (ガイド枠)</span>
-              </label>
+          {/* ラベル様式：室内用 / 裁断用（印刷前に選ぶ） */}
+          <div className="bg-slate-950 p-3 rounded-2xl border border-slate-800 space-y-2">
+            <label className="text-xs font-bold text-slate-300 block">ラベル様式（印刷前に選択）</label>
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setShowCutLines(!showCutLines)}
-                className={`px-3 py-1 rounded-xl text-xs font-bold transition ${
-                  showCutLines
-                    ? 'bg-emerald-600 text-white font-black shadow-md'
-                    : 'bg-slate-800 text-slate-400 hover:text-white'
+                onClick={() => setLabelStyle('indoor')}
+                className={`py-2 px-3 rounded-xl text-xs font-bold border transition flex items-center justify-center gap-1.5 ${
+                  labelStyle === 'indoor'
+                    ? 'bg-blue-600 border-blue-400 text-white shadow-md'
+                    : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
                 }`}
               >
-                {showCutLines ? '表示中 (ON)' : '非表示 (OFF)'}
+                <span>室内用</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLabelStyle('cut')}
+                className={`py-2 px-3 rounded-xl text-xs font-bold border transition flex items-center justify-center gap-1.5 ${
+                  labelStyle === 'cut'
+                    ? 'bg-blue-600 border-blue-400 text-white shadow-md'
+                    : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                }`}
+              >
+                <Scissors className="w-3.5 h-3.5" />
+                <span>裁断用</span>
               </button>
             </div>
             <p className="text-[11px] text-slate-400">
-              ハサミやカッターで切り抜きやすい点線ガイド枠と裁断マークを各ラベルに付与します
+              {labelStyle === 'indoor'
+                ? '今までの破線枠＋ハサミマーク付きラベル（そのまま使う用）'
+                : 'ラベルの外枠なし、境界にだけ破線の裁断線を引く（ハサミ・カッターで切り抜く用）'}
             </p>
           </div>
 
@@ -759,13 +801,13 @@ export const LabelPrinter: React.FC = () => {
       {/* Print Preview Section */}
       <div className="space-y-2">
         <h3 className="font-bold text-sm text-slate-300 px-2 print:hidden">
-          📄 出力プレビュー ({layout} / {pureQrOnly ? 'QRコード単体' : 'ラベル付'})
+          📄 出力プレビュー ({layout} / {pureQrOnly ? 'QRコード単体' : 'ラベル付'} / {labelStyle === 'indoor' ? '室内用' : '裁断用'})
         </h3>
         <LabelSheetPreview
           items={selectedItemsWithCopies}
           layout={layout}
           pureQrOnly={pureQrOnly}
-          showCutLines={showCutLines}
+          labelStyle={labelStyle}
         />
       </div>
     </div>
