@@ -3,18 +3,22 @@ import { ItemMaster, LabelLayout } from '../../types/inventory';
 import { QRCodeSVG } from 'qrcode.react';
 import { Scissors } from 'lucide-react';
 
+export type LabelStyle = 'indoor' | 'cut';
+
 interface LabelSheetPreviewProps {
   items: { item: ItemMaster; printCount: number }[];
   layout: LabelLayout;
   pureQrOnly?: boolean;
-  showCutLines?: boolean;
+  // 室内用：今までの破線枠＋ハサミマーク付きラベル。
+  // 裁断用：ラベルごとの外枠なし、境界にだけ破線の裁断線を引く。
+  labelStyle?: LabelStyle;
 }
 
 export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
   items,
   layout,
   pureQrOnly = false,
-  showCutLines = true,
+  labelStyle = 'indoor',
 }) => {
   // Flatten items according to printCount
   const flattenedList: ItemMaster[] = [];
@@ -34,6 +38,10 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
 
   const is24 = layout === 'A-ONE-24';
   const is44 = layout === 'A-ONE-44';
+  // 裁断用：ラベルごとの外枠をなくし、境界にだけ破線の裁断線を引く。
+  // グリッドの隙間を0にして、セル右・下の境界線とグリッド左・上の
+  // 境界線で格子を描く（境界1本につき線は1本だけ。2重線にならない）。
+  const isCut = labelStyle === 'cut';
 
   // ─── A4実寸プレビュー ───
   // 画面のプレビューをA4実寸（210×297mm）の縮小表示にする。
@@ -62,7 +70,7 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
   // 1) JSでA4 1ページに入る枚数ずつに分割する（1ページ＝1つのdiv）。
   // 2) 各ラベルに break-inside: avoid を付け、1枚のラベルが
   //    2ページにまたがって切断されることをブラウザにも禁止させる。
-  // 行数は実測の行高（24面 約25mm／44面 約30mm／サーマル 約45mm）から
+  // 行数は実測の行高（24面 約25mm／44面 約30mm／サーマル 約29mm）から
   // 印刷可能高さ 277mm（A4 297mm − 上下余白 10mm×2）で割って保守的に決めた。
   // 万一行高が想定より大きくても、ラベルが切れることはなく
   // 行ごと次ページへ送られるだけ（最悪でも余分に1ページ増える）。
@@ -100,7 +108,11 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
               <div className="label-print-page relative">
             {/* Printable Grid */}
             <div
-              className={`grid gap-2 sm:gap-2.5 ${
+              className={`grid ${
+                isCut
+                  ? 'gap-0 border-l border-t border-dashed border-slate-500'
+                  : 'gap-2 sm:gap-2.5'
+              } ${
                 is24
                   ? 'grid-cols-2 sm:grid-cols-3'
                   : is44
@@ -114,17 +126,17 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
                   <div
                     key={idx}
                     className={`label-print-cell relative p-2 flex items-center bg-white transition break-inside-avoid ${
-                      showCutLines
-                        ? 'border-2 border-dashed border-slate-400/90 rounded-lg'
-                        : 'border border-slate-200 rounded-lg'
+                      isCut
+                        ? 'border-r border-b border-dashed border-slate-500'
+                        : 'border-2 border-dashed border-slate-400/90 rounded-lg'
                     } ${
                       pureQrOnly ? 'justify-center p-3' : 'gap-2'
                     } ${
                       is24 ? 'min-h-[95px]' : is44 ? 'min-h-[75px]' : 'min-h-[110px]'
                     }`}
                   >
-                {/* ✂️ Corner Cutting Mark Guide */}
-                {showCutLines && (
+                {/* ✂️ Corner Cutting Mark Guide（室内用のみ。裁断用は境界線だけなので付けない） */}
+                {!isCut && (
                   <span
                     className="absolute -top-2 -left-1 text-[10px] text-slate-400 bg-white px-0.5 leading-none select-none print:text-slate-500 flex items-center gap-0.5 pointer-events-none"
                     title="キリトリ線"
