@@ -87,6 +87,7 @@ export const ActionBottomSheet: React.FC = () => {
   const {
     isBottomSheetOpen,
     closeBottomSheet,
+    openBottomSheet,
     activeScannedItem,
     activeScannedCode,
     activeMatchedBarcode,
@@ -138,7 +139,7 @@ export const ActionBottomSheet: React.FC = () => {
   // AI & Vision & Learning state
   const [isVisionProcessing, setIsVisionProcessing] = useState(false);
   const [visionBadgeMessage, setVisionBadgeMessage] = useState<string | null>(null);
-  const [visionSource, setVisionSource] = useState<'LEARNED_MEMORY' | 'GEMINI_AI' | 'IMAGE_MATCH' | 'LOCAL_OCR' | null>(null);
+  const [visionSource, setVisionSource] = useState<'LEARNED_MEMORY' | 'GEMINI_AI' | 'IMAGE_MATCH' | 'LOCAL_OCR' | 'QR_CODE' | 'OCR_SPEC' | null>(null);
   const [rawOcrText, setRawOcrText] = useState<string>('');
 
   const filteredExistingItemsForLink = items.filter((item) => {
@@ -316,6 +317,15 @@ export const ActionBottomSheet: React.FC = () => {
         setVisionSource(result.source);
         if (result.rawAnalysis) setRawOcrText(result.rawAnalysis);
 
+        // 既存品目と一致した場合は新規登録フォームに流さず、
+        // 既存品目の入出庫フロー（MENU）へ切り替える。
+        // そうしないと同一品目が重複登録されてしまう。
+        if (result.matchedExistingItem) {
+          addToast('success', `既存品目「${result.matchedExistingItem.name}」と一致しました`);
+          await openBottomSheet(result.matchedExistingItem.code);
+          return;
+        }
+
         const detectedParts: string[] = [];
         if (result.suggestedName) {
           setNewItemName(result.suggestedName);
@@ -344,7 +354,13 @@ export const ActionBottomSheet: React.FC = () => {
           detectedParts.push(`推定量: ${result.suggestedQuantity}`);
         }
 
-        if (result.source === 'LEARNED_MEMORY') {
+        if (result.source === 'QR_CODE') {
+          setVisionBadgeMessage(`📷 QRコード照合 (${result.confidenceScore}%): ${detectedParts.join(' | ')}`);
+          addToast('success', 'QRコードから品目を特定しました！');
+        } else if (result.source === 'OCR_SPEC') {
+          setVisionBadgeMessage(`🔤 型番OCR完全一致 (${result.confidenceScore}%): ${detectedParts.join(' | ')}`);
+          addToast('success', '型番の完全一致で品目を特定しました！');
+        } else if (result.source === 'LEARNED_MEMORY') {
           setVisionBadgeMessage(`🧠 過去の学習データから自動予測 (${result.confidenceScore}% 一致): ${detectedParts.join(' | ')}`);
           addToast('success', '過去の学習履歴から品名・型番を復元しました！');
         } else if (result.source === 'IMAGE_MATCH') {
