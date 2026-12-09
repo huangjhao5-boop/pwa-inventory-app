@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ItemMaster, LabelLayout } from '../../types/inventory';
 import { QRCodeSVG } from 'qrcode.react';
 
@@ -9,7 +9,9 @@ interface LabelSheetPreviewProps {
   layout: LabelLayout;
   pureQrOnly?: boolean;
   // 室内用：実線の枠で各ラベルを囲む（ハサミマークなし）。
-  // 裁断用：枠も線もなし、QRと文字だけ。ラベル同士の隙間が切り分けの目安になる。
+  // 裁断用：ラベル自体に枠も線もなし。代わりにページの余白に
+  // 裁断線（トンボ）を入れる。左右の余白に横の切断位置、
+  // 上下の余白に縦の切断位置を示し、尺を当てて一刀で切れる。
   labelStyle?: LabelStyle;
 }
 
@@ -37,7 +39,7 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
 
   const is24 = layout === 'A-ONE-24';
   const is44 = layout === 'A-ONE-44';
-  // 裁断用：枠も線もなし。ラベル同士の隙間が切り分けの目安になる。
+  // 裁断用：ラベル自体に枠も線もなし。ページの余白に裁断線（トンボ）を入れる。
   // 室内用は実線の枠（角は直角で格子状）、破線・ハサミマークは付けない。
   const isCut = labelStyle === 'cut';
 
@@ -87,6 +89,56 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
     pages.push(flattenedList.slice(i, i + perPage));
   }
 
+  // ─── 裁断線（トンボ）の位置 ───
+  // 裁断用だけ、ページの余白に裁断線を入れる。線の位置はラベルの境界
+  // （各行の上端・行間の中央・最下行の下端、各列の左端・列間の中央・
+  // 最終列の右端）に合わせる。行の高さは内容で変わるため、
+  // 実測（offsetTop/offsetLeft）で求める。ページに p-4 の余白を付け、
+  // その中に長さ14px・太さ2pxの黒線を置く（borderで描くので印刷時も出る）。
+  const [cutMarks, setCutMarks] = useState<Record<number, { h: number[]; v: number[] }>>({});
+  const cutMarksRef = useRef(cutMarks);
+  useLayoutEffect(() => {
+    if (!isCut) return;
+    const root = containerRef.current;
+    if (!root) return;
+    const measure = () => {
+      const next: Record<number, { h: number[]; v: number[] }> = {};
+      root.querySelectorAll('.label-print-page').forEach((pageEl, pageIdx) => {
+        const page = pageEl as HTMLElement;
+        const cells = Array.from(page.querySelectorAll('.label-print-cell')) as HTMLElement[];
+        if (cells.length === 0) return;
+        const rowTops = [...new Set(cells.map((c) => c.offsetTop))].sort((a, b) => a - b);
+        const rowBottoms = rowTops.map((top) =>
+          Math.max(...cells.filter((c) => c.offsetTop === top).map((c) => c.offsetTop + c.offsetHeight))
+        );
+        const h = [
+          rowTops[0],
+          ...rowTops.slice(1).map((top, i) => (rowBottoms[i] + top) / 2),
+          rowBottoms[rowBottoms.length - 1],
+        ];
+        const colLefts = [...new Set(cells.map((c) => c.offsetLeft))].sort((a, b) => a - b);
+        const colRights = colLefts.map((left) =>
+          Math.max(...cells.filter((c) => c.offsetLeft === left).map((c) => c.offsetLeft + c.offsetWidth))
+        );
+        const v = [
+          colLefts[0],
+          ...colLefts.slice(1).map((left, i) => (colRights[i] + left) / 2),
+          colRights[colRights.length - 1],
+        ];
+        next[pageIdx] = { h, v };
+      });
+      // 変わったときだけ state を更新する（毎レンダーの無限ループ防止）。
+      if (JSON.stringify(next) !== JSON.stringify(cutMarksRef.current)) {
+        cutMarksRef.current = next;
+        setCutMarks(next);
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(root);
+    return () => ro.disconnect();
+  }, [isCut, items, layout, pureQrOnly, scale]);
+
   return (
     <div className="bg-slate-900/50 p-4 rounded-3xl border border-slate-800 print:p-0 print:border-0 print:bg-transparent">
       <div ref={containerRef} style={{ '--page-scale': scale } as React.CSSProperties}>
@@ -103,7 +155,7 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
                   : ''
               }`}
             >
-              <div className="label-print-page relative">
+              <div className={`label-print-page relative ${isCut ? 'p-4' : ''}`}>
             {/* Printable Grid */}
             <div
               className={`grid gap-2 sm:gap-2.5 ${
@@ -180,6 +232,36 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
             );
           })}
             </div>
+            {/* 裁断線（トンボ）：裁断用だけ、ページの余白に切断位置を示す黒線を置く。
+                ラベル自体には線を引かない。borderで描くので印刷時も出る。 */}
+            {isCut && cutMarks[pageIdx] && (
+              <>
+                {cutMarks[pageIdx].h.map((y, i) => (
+                  <React.Fragment key={`h-${i}`}>
+                    <span
+                      className="absolute pointer-events-none"
+                      style={{ left: 1, top: y - 1, width: 14, height: 0, borderTop: '2px solid #000' }}
+                    />
+                    <span
+                      className="absolute pointer-events-none"
+                      style={{ right: 1, top: y - 1, width: 14, height: 0, borderTop: '2px solid #000' }}
+                    />
+                  </React.Fragment>
+                ))}
+                {cutMarks[pageIdx].v.map((x, i) => (
+                  <React.Fragment key={`v-${i}`}>
+                    <span
+                      className="absolute pointer-events-none"
+                      style={{ left: x - 1, top: 1, width: 0, height: 14, borderLeft: '2px solid #000' }}
+                    />
+                    <span
+                      className="absolute pointer-events-none"
+                      style={{ left: x - 1, bottom: 1, width: 0, height: 14, borderLeft: '2px solid #000' }}
+                    />
+                  </React.Fragment>
+                ))}
+              </>
+            )}
             {/* ページ番号（複数ページのときに取り違えないため） */}
             {pages.length > 1 && (
               <div className="mt-2 text-right text-[10px] text-slate-400 select-none">
