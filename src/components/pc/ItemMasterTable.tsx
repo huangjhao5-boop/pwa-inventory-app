@@ -46,6 +46,7 @@ export const ItemMasterTable: React.FC = () => {
     recordTransaction,
     setActiveTab,
     boxConfigs,
+    checkedOutList,
     batchMoveItemsToBox,
   } = useInventory();
   const isFieldMode = settings.viewMode === 'FIELD';
@@ -128,6 +129,14 @@ export const ItemMasterTable: React.FC = () => {
         .sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime());
       const lowStockInBox = boxItems.filter((i) => i.currentStock <= i.safetyStock).length;
       const totalUnits = boxItems.reduce((acc, curr) => acc + curr.currentStock, 0);
+      // 現場改善 #9: この箱の持出中（未返却）数量。持出台帳の CHECKED_OUT 記録を集計する。
+      // 戻し先（location）がこの箱のものを数える。単位は品目ごとに異なるため、
+      // 既存の総計と同じく基準数量の単純合計で表示する。
+      const checkedOutInBox = checkedOutList.filter(
+        (c) => c.status === 'CHECKED_OUT' && (c.location || '未分類保管箱') === boxName
+      );
+      const checkedOutCount = checkedOutInBox.length;
+      const checkedOutUnits = checkedOutInBox.reduce((acc, curr) => acc + curr.outBaseQuantity, 0);
       const sampleImages = boxItems.map((i) => i.imageUrl).filter(Boolean) as string[];
 
       // Lookup custom box config
@@ -153,6 +162,8 @@ export const ItemMasterTable: React.FC = () => {
         itemCount: boxItems.length,
         lowStockCount: lowStockInBox,
         totalUnits,
+        checkedOutCount,
+        checkedOutUnits,
         sampleImages,
         themeColor: `${colorObj.bg} ${colorObj.border}`,
         iconColor: `${colorObj.badge} ${colorObj.text}`,
@@ -161,7 +172,7 @@ export const ItemMasterTable: React.FC = () => {
         description: config?.description,
       };
     });
-  }, [items, boxConfigs]);
+  }, [items, boxConfigs, checkedOutList]);
 
   // Filter & Sort items (最新の更新・出入庫品目を一番上に自動浮動)
   const filteredItems = useMemo(() => {
@@ -750,6 +761,15 @@ export const ItemMasterTable: React.FC = () => {
                             <p className="text-xs text-slate-400 font-medium mt-0.5 truncate">
                               {box.description || `${box.itemCount} 品目格納 / 総計: ${box.totalUnits}`}
                             </p>
+                            {/* 現場改善 #9: 在庫数と持出中（未返却）数量を並べて表示 */}
+                            <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                              <span className="px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
+                                📦 在庫: {box.totalUnits}
+                              </span>
+                              <span className={`px-2 py-0.5 rounded-lg border text-[11px] font-bold ${box.checkedOutCount > 0 ? 'bg-amber-500/15 text-amber-300 border-amber-500/40' : 'bg-slate-800/60 text-slate-400 border-slate-700'}`}>
+                                📤 持出中: {box.checkedOutUnits}{box.checkedOutCount > 0 ? `（${box.checkedOutCount}件）` : ''}
+                              </span>
+                            </div>
                           </div>
                         </div>
 
