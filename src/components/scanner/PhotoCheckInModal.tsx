@@ -27,6 +27,16 @@ interface PhotoCheckInModalProps {
   initialImage?: string | null;
 }
 
+/** どの照合層で認めたかを画面に明示する（無言で採用しない） */
+const SOURCE_LABELS: Record<string, string> = {
+  QR_CODE: '📷 QRコード照合',
+  OCR_SPEC: '🔤 型番OCR完全一致',
+  LEARNED_MEMORY: '🧠 学習記憶と一致',
+  GEMINI_AI: 'Gemini AI 画像解析完了',
+  IMAGE_MATCH: '🖼️ 写真特徴照合',
+  LOCAL_OCR: 'OCR読取（未確定）',
+};
+
 export const PhotoCheckInModal: React.FC<PhotoCheckInModalProps> = ({
   isOpen,
   onClose,
@@ -90,6 +100,10 @@ export const PhotoCheckInModal: React.FC<PhotoCheckInModalProps> = ({
         setFlowMode('MATCH_EXISTING');
         setSelectedUnit(result.matchedExistingItem.baseUnit || '個');
         addToast('success', `🎯 既存品目「${result.matchedExistingItem.name}」と一致しました`);
+      } else if (result.candidates && result.candidates.length > 0) {
+        // 自動採用できなかったが候補あり → 手動選択へ（学習記録は選択後の確定時に行う）
+        setFlowMode('MATCH_EXISTING');
+        addToast('info', '候補が複数あります。該当する品目を選んでください');
       } else {
         // Pre-fill new item form automatically
         setFlowMode('CREATE_NEW');
@@ -177,7 +191,8 @@ export const PhotoCheckInModal: React.FC<PhotoCheckInModalProps> = ({
 
     if (ok) {
       if (capturedImage) {
-        VisualKnowledgeService.learnFromItem(selectedMatchedItem, capturedImage);
+        // 修正・手動選択もここで学習記録する（OCR読取文字も特徴トークンとして保存）
+        VisualKnowledgeService.learnFromItem(selectedMatchedItem, capturedImage, aiResult?.rawAnalysis);
       }
       onClose();
     }
@@ -361,8 +376,8 @@ export const PhotoCheckInModal: React.FC<PhotoCheckInModalProps> = ({
             <div>
               <h3 className="font-extrabold text-base sm:text-lg text-white flex items-center gap-2">
                 <span>📸 バーコード無し・写真照合入庫</span>
-                <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold">
-                  AI自動照合
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold">
+                  QR・OCR・写真照合
                 </span>
               </h3>
               <p className="text-xs text-slate-400">
@@ -410,13 +425,16 @@ export const PhotoCheckInModal: React.FC<PhotoCheckInModalProps> = ({
                 {isAnalyzing ? (
                   <div className="flex items-center gap-2 text-indigo-400 font-bold text-xs">
                     <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
-                    <span>AI写真解析 & データベース照合中...</span>
+                    <span>写真解析 & データベース照合中...</span>
                   </div>
                 ) : aiResult ? (
                   <div className="space-y-0.5">
                     <span className="text-[11px] font-bold text-emerald-400 flex items-center gap-1">
                       <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                      <span>{aiResult.source === 'LEARNED_MEMORY' ? '過去の学習写真と完全一致' : aiResult.source === 'GEMINI_AI' ? 'Gemini AI 画像解析完了' : '画像照合完了'}</span>
+                      <span>{SOURCE_LABELS[aiResult.source] || '画像照合完了'}</span>
+                      {aiResult.confidenceScore !== undefined && (
+                        <span className="text-slate-300 font-mono">確信度 {aiResult.confidenceScore}%</span>
+                      )}
                     </span>
                     <p className="text-xs text-slate-300 font-bold truncate">
                       {aiResult.suggestedName || selectedMatchedItem?.name || '品目情報を抽出しました'}
@@ -533,6 +551,41 @@ export const PhotoCheckInModal: React.FC<PhotoCheckInModalProps> = ({
                       <span className="font-mono text-slate-400">{selectedMatchedItem.code}</span>
                     </div>
                   </div>
+                </div>
+              ) : aiResult?.candidates && aiResult.candidates.length > 0 ? (
+                <div className="p-4 bg-slate-950 rounded-2xl border border-amber-500/50 space-y-2">
+                  <p className="text-xs text-amber-300 font-bold">
+                    ⚠️ 自動判定できませんでした。候補が複数接近しています。該当する品目を選んでください：
+                  </p>
+                  <div className="space-y-1">
+                    {aiResult.candidates.map((c) => (
+                      <button
+                        key={c.item.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedMatchedItem(c.item);
+                          setSelectedUnit(c.item.baseUnit || '個');
+                        }}
+                        className="w-full text-left p-2 rounded-xl bg-slate-900 hover:bg-amber-950/50 border border-slate-800 text-xs flex items-center justify-between transition"
+                      >
+                        <div>
+                          <div className="font-bold text-white">{c.item.name}</div>
+                          <div className="text-[11px] text-amber-300 font-mono">{c.item.spec || c.item.code}</div>
+                          <div className="text-[11px] text-slate-400">{c.reason}</div>
+                        </div>
+                        <div className="text-right text-slate-400 shrink-0">
+                          <span>{c.item.currentStock} {c.item.baseUnit}</span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowSearchPicker(true)}
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-xs rounded-xl shadow transition"
+                  >
+                    🔍 登録済みの品目一覧から手動選択する
+                  </button>
                 </div>
               ) : (
                 <div className="p-4 bg-slate-950 rounded-2xl border border-dashed border-slate-800 text-center space-y-2">
@@ -719,7 +772,7 @@ export const PhotoCheckInModal: React.FC<PhotoCheckInModalProps> = ({
               <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
                 <span className="text-xs font-black text-blue-300 flex items-center gap-1">
                   <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                  <span>AIが写真から読み取った品目情報（編集・予測入力対応）:</span>
+                  <span>写真から読み取った品目情報（編集・予測入力対応）:</span>
                 </span>
                 <span className="text-[10px] font-mono text-slate-400">コード: {newItemCode}</span>
               </div>
