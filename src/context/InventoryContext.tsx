@@ -383,6 +383,7 @@ export const InventoryProvider: React.FC<{ children: ReactNode }> = ({ children 
       const keepLogs = logs.filter((l) => new Date(l.timestamp).getTime() >= cutoffTime);
       const deleteCount = logs.length - keepLogs.length;
 
+      await LocalDatabaseService.deleteLogsBefore(cutoffTime);
       setLogs(keepLogs);
       addToast('success', `${deleteCount} 件の過去ログをクリーンアップしました`);
       return deleteCount;
@@ -407,6 +408,7 @@ export const InventoryProvider: React.FC<{ children: ReactNode }> = ({ children 
     try {
       const queue = await LocalDatabaseService.getOfflineQueue();
       let synced = 0;
+      let stuckCount = 0;
       for (const item of queue) {
         let ok = false;
         if (item.type === 'LOG') ok = await cloudSync.syncLogToCloud(item.payload);
@@ -415,10 +417,16 @@ export const InventoryProvider: React.FC<{ children: ReactNode }> = ({ children 
         if (ok) {
           await LocalDatabaseService.removeOfflineQueueItem(item.id);
           synced++;
+        } else {
+          // 失敗した項目は削除せず、retryCount を加算してキューに残す
+          const nextRetry = (item.retryCount || 0) + 1;
+          await LocalDatabaseService.addToOfflineQueue({ ...item, retryCount: nextRetry });
+          if (nextRetry >= 5) stuckCount++;
         }
       }
       await refreshPendingCount();
       if (synced > 0) addToast('success', `未送信データ ${synced}件 をクラウドに同期しました`);
+      if (stuckCount > 0) addToast('warning', `クラウド同期に5回以上失敗したデータが ${stuckCount}件 あります。通信環境とクラウド設定を確認してください。`);
     } catch (e) {
       console.error('Sync error:', e);
     } finally {
@@ -440,7 +448,6 @@ export const InventoryProvider: React.FC<{ children: ReactNode }> = ({ children 
   // ─── Data Load ───
   const refreshData = useCallback(async () => {
     try {
-      await LocalDatabaseService.initSeedData();
       const [storedItems, storedLogs, storedPendings, savedSettings] = await Promise.all([
         LocalDatabaseService.getAllItems(),
         LocalDatabaseService.getAllLogs(),
