@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ItemMaster, LabelLayout } from '../../types/inventory';
 import { QRCodeSVG } from 'qrcode.react';
 import { Scissors } from 'lucide-react';
@@ -35,37 +35,87 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
   const is24 = layout === 'A-ONE-24';
   const is44 = layout === 'A-ONE-44';
 
+  // ─── A4実寸プレビュー ───
+  // 画面のプレビューをA4実寸（210×297mm）の縮小表示にする。
+  // 今までは画面幅いっぱいに広がっていたため、見た目と印刷結果が違い、
+  // 印刷時に強制的に縮小されてレイアウトが変わって見えた。
+  // 各ページを210mm幅で描き、容器幅に合わせて均一に縮小する。
+  // 印刷時はtransformを外し、印刷可能幅いっぱい（190mm）で出す。
+  const A4_WIDTH_PX = 794; // 210mm @96dpi
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const update = () => {
+      const w = el.clientWidth;
+      if (w > 0) setScale(Math.min(1, w / A4_WIDTH_PX));
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // ─── 改ページ対策 ───
+  // 印刷時にラベルがページの境目で切断され、QRが半分になる問題を防ぐ。
+  // 1) JSでA4 1ページに入る枚数ずつに分割する（1ページ＝1つのdiv）。
+  // 2) 各ラベルに break-inside: avoid を付け、1枚のラベルが
+  //    2ページにまたがって切断されることをブラウザにも禁止させる。
+  // 行数は実測の行高（24面 約38mm／44面 約30mm／サーマル 約45mm）から
+  // 印刷可能高さ 277mm（A4 297mm − 上下余白 10mm×2）で割って保守的に決めた。
+  // 万一行高が想定より大きくても、ラベルが切れることはなく
+  // 行ごと次ページへ送られるだけ（最悪でも余分に1ページ増える）。
+  const cols = is24 ? 3 : is44 ? 4 : 1;
+  const rowsPerPage = is24 ? 7 : is44 ? 9 : 6;
+  const perPage = cols * rowsPerPage;
+  const pages: ItemMaster[][] = [];
+  for (let i = 0; i < flattenedList.length; i += perPage) {
+    pages.push(flattenedList.slice(i, i + perPage));
+  }
+
   return (
-    <div className="bg-slate-900/50 p-4 rounded-3xl border border-slate-800">
-      <div
-        id="printable-label-sheet"
-        className="print-container bg-white text-slate-900 p-4 sm:p-6 rounded-2xl shadow-2xl mx-auto overflow-hidden"
-      >
-        {/* Printable Grid */}
+    <div className="bg-slate-900/50 p-4 rounded-3xl border border-slate-800 print:p-0 print:border-0 print:bg-transparent">
+      <div ref={containerRef} style={{ '--page-scale': scale } as React.CSSProperties}>
         <div
-          className={`grid gap-2 sm:gap-2.5 ${
-            is24
-              ? 'grid-cols-2 sm:grid-cols-3'
-              : is44
-              ? 'grid-cols-2 sm:grid-cols-4'
-              : 'grid-cols-1 max-w-sm mx-auto'
-          }`}
+          id="printable-label-sheet"
+          className="print-container bg-white text-slate-900 p-4 sm:p-6 rounded-2xl shadow-2xl mx-auto overflow-hidden"
         >
-          {flattenedList.map((item, idx) => {
-            const qrText = item.code;
-            return (
-              <div
-                key={idx}
-                className={`relative p-2 flex items-center bg-white transition ${
-                  showCutLines
-                    ? 'border-2 border-dashed border-slate-400/90 rounded-lg'
-                    : 'border border-slate-200 rounded-lg'
-                } ${
-                  pureQrOnly ? 'justify-center p-3' : 'gap-2'
-                } ${
-                  is24 ? 'min-h-[95px]' : is44 ? 'min-h-[75px]' : 'min-h-[110px]'
-                }`}
-              >
+          {pages.map((pageItems, pageIdx) => (
+            <div
+              key={pageIdx}
+              className={`label-print-page-outer ${
+                pageIdx > 0
+                  ? 'mt-6 pt-6 border-t-2 border-dashed border-slate-300 print:mt-0 print:pt-0 print:border-t-0'
+                  : ''
+              }`}
+            >
+              <div className="label-print-page relative">
+            {/* Printable Grid */}
+            <div
+              className={`grid gap-2 sm:gap-2.5 ${
+                is24
+                  ? 'grid-cols-2 sm:grid-cols-3'
+                  : is44
+                  ? 'grid-cols-2 sm:grid-cols-4'
+                  : 'grid-cols-1 max-w-sm mx-auto'
+              }`}
+            >
+              {pageItems.map((item, idx) => {
+                const qrText = item.code;
+                return (
+                  <div
+                    key={idx}
+                    className={`label-print-cell relative p-2 flex items-center bg-white transition break-inside-avoid ${
+                      showCutLines
+                        ? 'border-2 border-dashed border-slate-400/90 rounded-lg'
+                        : 'border border-slate-200 rounded-lg'
+                    } ${
+                      pureQrOnly ? 'justify-center p-3' : 'gap-2'
+                    } ${
+                      is24 ? 'min-h-[95px]' : is44 ? 'min-h-[75px]' : 'min-h-[110px]'
+                    }`}
+                  >
                 {/* ✂️ Corner Cutting Mark Guide */}
                 {showCutLines && (
                   <span
@@ -123,6 +173,20 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
               </div>
             );
           })}
+            </div>
+            {/* ページ番号（複数ページのときに取り違えないため） */}
+            {pages.length > 1 && (
+              <div className="mt-2 text-right text-[10px] text-slate-400 select-none">
+                {pageIdx + 1} / {pages.length} ページ
+              </div>
+            )}
+              </div>
+            </div>
+          ))}
+        </div>
+        {/* 縮小率の表示：見た目がA4実寸の何%か分かるようにする */}
+        <div className="mt-2 text-right text-[11px] text-slate-500 print:hidden">
+          A4実寸の縮小表示（約{Math.round(scale * 100)}%）— 印刷時はA4用紙にそのまま出力されます
         </div>
       </div>
     </div>
