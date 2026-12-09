@@ -140,10 +140,13 @@ export const LabelSheetPreview: React.FC<LabelSheetPreviewProps> = ({
                 {!pureQrOnly && (
                   <div className="flex-1 min-w-0 leading-tight">
                     <div className="flex items-center justify-between gap-1">
-                      <span className="font-mono text-[9px] font-bold text-slate-500 truncate">
+                      <span className="font-mono text-[9px] font-bold text-slate-500 truncate min-w-0">
                         {item.code}
                       </span>
-                      <span className="text-[8.5px] font-extrabold px-1 bg-slate-100 rounded text-blue-700 truncate">
+                      {/* 保管箱バッジは白／黒の区別そのものなので絶対に切らない。
+                          狭いときは品番コード側だけを省略する（コードは右下にも表示される）。
+                          旧版：両方 truncate で「結束バンド（…」となり白／黒が判別不能だった。 */}
+                      <span className="text-[8.5px] font-extrabold px-1 bg-slate-100 rounded text-blue-700 shrink-0 whitespace-nowrap">
                         {item.location}
                       </span>
                     </div>
