@@ -30,8 +30,10 @@ function sanitizeForFirestore<T extends Record<string, any>>(obj: T): Record<str
     const val = obj[key];
     if (val !== undefined) {
       if (typeof val === 'string' && val.length > 400000 && val.startsWith('data:image')) {
-        // Firestore 1MB制限を超えないよう保護
-        result[key] = val.slice(0, 80000);
+        // Firestore 1MB制限を超えないよう、大きすぎる画像はクラウド同期対象外にする
+        // （切り詰めると壊れた画像が保存されてしまうため。ローカルの原本は残る）
+        console.warn(`[sanitizeForFirestore] 画像フィールド「${key}」(${val.length}文字) が大きすぎるため、クラウド同期から除外しました`);
+        continue;
       } else if (val !== null && typeof val === 'object' && !Array.isArray(val) && !(val instanceof Date)) {
         result[key] = sanitizeForFirestore(val);
       } else if (Array.isArray(val)) {
@@ -211,7 +213,7 @@ class CloudSyncService {
       let advice = 'Firebase Console の設定を確認してください。';
 
       if (err.message?.includes('permission-denied') || err.code === 'permission-denied') {
-        advice = '【権限エラー】Firebase Console -> Firestore Database -> ルール (Rules) で「allow read, write: if true;」を設定し「公開」をクリックしてください。';
+        advice = '【権限エラー】Firestore のルールが読み書きを許可していません。Firebase Console -> Firestore Database -> ルール (Rules) で、認証済みユーザーのみ読み書きできる制限的なルールを設定してください。「allow read, write: if true;」は全開放となり、誰でも在庫データを読み・書き・削除できてしまうため絶対に設定しないでください。';
       } else if (err.message?.includes('not-found') || err.code === 'not-found' || err.message?.includes('database') || err.code === 'unavailable') {
         advice = '【データベース未作成】Firebase Console の左メニュー「Firestore Database」で「データベースの作成」を実行してください。';
       }

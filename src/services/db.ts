@@ -100,10 +100,6 @@ export const getDB = () => {
 };
 
 export class LocalDatabaseService {
-  static async initSeedData(): Promise<void> {
-    // 模擬ファイル自動生成を削除（空のデータベースから開始）
-  }
-
   // --- ITEM MASTER OPERATIONS ---
 
   static async getAllItems(): Promise<ItemMaster[]> {
@@ -181,6 +177,21 @@ export class LocalDatabaseService {
   static async getAllLogs(): Promise<InventoryLog[]> {
     const db = await getDB();
     return db.getAllFromIndex('logs', 'by-timestamp');
+  }
+
+  static async deleteLogsBefore(cutoffTime: number): Promise<number> {
+    const db = await getDB();
+    const all = await db.getAll('logs');
+    const tx = db.transaction('logs', 'readwrite');
+    let count = 0;
+    for (const log of all) {
+      if (new Date(log.timestamp).getTime() < cutoffTime) {
+        await tx.store.delete(log.id);
+        count++;
+      }
+    }
+    await tx.done;
+    return count;
   }
 
   // --- OFFLINE QUEUE OPERATIONS ---
