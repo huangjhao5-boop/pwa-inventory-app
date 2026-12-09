@@ -6,6 +6,7 @@ import { StockInquiryCard } from './StockInquiryCard';
 import { AiVisionService } from '../../utils/geminiAiVision';
 import { VisualKnowledgeService } from '../../utils/visualKnowledgeService';
 import { ImageCompressor } from '../../utils/imageCompressor';
+import { getLastTransactionQuantity, suggestedOrderQuantity } from '../../utils/consumptionHelper';
 import {
   ArrowDownCircle,
   ArrowUpCircle,
@@ -97,6 +98,7 @@ export const ActionBottomSheet: React.FC = () => {
     saveItem,
     addToast,
     items,
+    logs,
     pendingInbounds,
   } = useInventory();
 
@@ -106,6 +108,8 @@ export const ActionBottomSheet: React.FC = () => {
   const [selectedUnit, setSelectedUnit] = useState<string>('個');
   const [note, setNote] = useState<string>('');
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState<boolean>(false);
+  // 現場改善 #3: 前回数量を自動入力したときの表示用メモ（null = 自動入力なし）
+  const [autoFilledNote, setAutoFilledNote] = useState<string | null>(null);
 
   // Unregistered Barcode Mode (新規登録 or 既存品目への紐付け)
   const [unregisteredMode, setUnregisteredMode] = useState<'CREATE_NEW' | 'LINK_EXISTING'>('CREATE_NEW');
@@ -183,6 +187,7 @@ export const ActionBottomSheet: React.FC = () => {
         const defaultUnit = activeMatchedBarcode?.unit || activeScannedItem.baseUnit || '個';
         setSelectedUnit(defaultUnit);
         setQuantity(1);
+        setAutoFilledNote(null);
         setNote(activeMatchedBarcode?.label ? `[${activeMatchedBarcode.label}]` : '');
       } else {
         setCurrentStep('NEW_ITEM');
@@ -241,7 +246,28 @@ export const ActionBottomSheet: React.FC = () => {
       }
       setCurrentStep('KEYPAD');
     } else {
-      setQuantity(1);
+      // 現場改善 #3: 前回数量を自動入力（同品目・同種別の直近実績。単位が現行の換算設定に
+      // ある場合のみ採用し、なければ 1 のまま。数量はテンキーで変更可）
+      const item = activeScannedItem;
+      if (item) {
+        const last = getLastTransactionQuantity(logs, pendingInbounds, item.code, action);
+        const lastUnitValid =
+          last !== null &&
+          last.quantity > 0 &&
+          (last.unit === item.baseUnit ||
+            (item.unitConversions || []).some((u) => u.unit === last.unit));
+        if (last && lastUnitValid) {
+          setSelectedUnit(last.unit);
+          setQuantity(last.quantity);
+          setAutoFilledNote(`前回数量を自動入力しました（前回: ${last.quantity} ${last.unit}）`);
+        } else {
+          setQuantity(1);
+          setAutoFilledNote(null);
+        }
+      } else {
+        setQuantity(1);
+        setAutoFilledNote(null);
+      }
       setCurrentStep('KEYPAD');
     }
   };
@@ -691,6 +717,12 @@ export const ActionBottomSheet: React.FC = () => {
               .filter((p) => p.status === 'PENDING' && p.type === 'OUT' && p.itemCode === activeScannedItem.code)
               .reduce((sum, p) => sum + p.baseQuantity, 0);
             const effectiveStock = Math.max(0, activeScannedItem.currentStock - pendingOutBaseQty);
+            // 現場改善 #4: 出庫後残量のリアルタイム計算（有効在庫基準）
+            const outConv = activeScannedItem.unitConversions?.find((u) => u.unit === selectedUnit) || { unit: activeScannedItem.baseUnit, multiplier: 1 };
+            const outBaseQty = quantity * outConv.multiplier;
+            const remainingAfterOut = effectiveStock - outBaseQty;
+            const belowSafety = remainingAfterOut <= activeScannedItem.safetyStock;
+            const orderSuggestion = suggestedOrderQuantity(activeScannedItem.safetyStock, remainingAfterOut);
 
             return (
               <div className="space-y-3">
@@ -728,6 +760,32 @@ export const ActionBottomSheet: React.FC = () => {
                     )}
                   </div>
                 </div>
+                {/* 現場改善 #3: 前回数量の自動入力ヒント */}
+                {autoFilledNote && (
+                  <div className="px-3 py-2 bg-blue-950/60 border border-blue-700/50 rounded-xl text-[11px] text-blue-200 font-bold">
+                    💡 {autoFilledNote}（テンキーで変更可）
+                  </div>
+                )}
+                {/* 現場改善 #4: 出庫後残量のリアルタイム表示（確認時の警告はそのまま残す） */}
+                {selectedAction === 'OUT' && (
+                  <div className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold ${belowSafety ? 'bg-rose-950/60 border-rose-600/70' : 'bg-slate-950 border-slate-800'}`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-300">出庫後残量:</span>
+                      <span className={`text-base font-black ${belowSafety ? 'text-rose-300' : 'text-emerald-400'}`}>
+                        {remainingAfterOut} {activeScannedItem.baseUnit}
+                      </span>
+                    </div>
+                    {belowSafety ? (
+                      <div className="mt-1 text-rose-200 leading-relaxed">
+                        ⚠️ 安全在庫（{activeScannedItem.safetyStock} {activeScannedItem.baseUnit}）を下回ります。発注建議: {orderSuggestion} {activeScannedItem.baseUnit}
+                      </div>
+                    ) : (
+                      <div className="mt-1 text-slate-400 font-semibold">
+                        安全在庫: {activeScannedItem.safetyStock} {activeScannedItem.baseUnit} ／ 有効在庫: {effectiveStock} {activeScannedItem.baseUnit}
+                      </div>
+                    )}
+                  </div>
+                )}
                 <NumericKeypad
                   value={quantity}
                   onChange={setQuantity}

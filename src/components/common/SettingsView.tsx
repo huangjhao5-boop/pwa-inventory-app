@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Code,
   ChevronDown,
+  Truck,
 } from 'lucide-react';
 
 export const SettingsView: React.FC = () => {
@@ -258,6 +259,35 @@ export const SettingsView: React.FC = () => {
           </div>
           <p className="text-xs text-slate-400">
             有効時、現場でのスキャン入荷は「承認待ち」に一時保存され、PC管理画面で正式承認した時点で在庫に反映されます。
+          </p>
+        </div>
+
+        {/* 現場改善 #6: 納期（リードタイム）設定 — 安全在庫の建議計算で使用 */}
+        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-5 shadow-lg space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Truck className="w-5 h-5 text-amber-400" />
+              <h3 className="font-bold text-sm text-white">
+                納期（リードタイム）
+              </h3>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <input
+                type="number"
+                min="1"
+                max="90"
+                value={settings.leadTimeDays ?? 7}
+                onChange={(e) => {
+                  const v = parseInt(e.target.value, 10);
+                  updateSettings({ leadTimeDays: Number.isNaN(v) ? 7 : Math.min(90, Math.max(1, v)) });
+                }}
+                className="w-20 px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-xl text-white font-black text-sm text-center focus:outline-none focus:border-amber-500"
+              />
+              <span className="text-xs font-bold text-slate-300">日</span>
+            </div>
+          </div>
+          <p className="text-xs text-slate-400 leading-relaxed">
+            品目編集画面の「過去90日の出庫実績から建議値を計算」で使います。建議安全在庫 ＝ 過去90日の1日平均出庫数 × 納期（既定 7 日）。
           </p>
         </div>
 

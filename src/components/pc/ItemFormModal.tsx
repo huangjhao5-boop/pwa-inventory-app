@@ -4,6 +4,7 @@ import { useInventory } from '../../context/InventoryContext';
 import { AiVisionService } from '../../utils/geminiAiVision';
 import { VisualKnowledgeService } from '../../utils/visualKnowledgeService';
 import { ImageCompressor } from '../../utils/imageCompressor';
+import { suggestSafetyStock, SafetyStockSuggestion } from '../../utils/consumptionHelper';
 import { SmartAutoCompleteInput } from '../common/SmartAutoCompleteInput';
 import {
   X,
@@ -68,7 +69,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
   onClose,
   initialItem,
 }) => {
-  const { saveItem, deleteItem, addToast, settings, items } = useInventory();
+  const { saveItem, deleteItem, addToast, settings, items, logs } = useInventory();
 
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
@@ -85,6 +86,10 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
   const [note, setNote] = useState('');
   const [isDiscontinued, setIsDiscontinued] = useState(false);
   const [discontinuedReason, setDiscontinuedReason] = useState('');
+
+  // 現場改善 #6: 安全在庫の建議値（建議のみ。採用ボタンで入力欄へ入れるだけ）
+  const [safetySuggestion, setSafetySuggestion] = useState<SafetyStockSuggestion | null>(null);
+  const [safetySuggestionError, setSafetySuggestionError] = useState<string | null>(null);
 
   // Dropdown open states for autocomplete
   const [showSupplierDropdown, setShowSupplierDropdown] = useState(false);
@@ -190,9 +195,25 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
       ]);
       setLinkedBarcodes([]);
     }
+    setSafetySuggestion(null);
+    setSafetySuggestionError(null);
   }, [initialItem, isOpen]);
 
   if (!isOpen) return null;
+
+  // 現場改善 #6: 過去90日の出庫実績から安全在庫の建議値を計算する（建議のみ・自動で書き換えない）
+  const handleCalcSafetySuggestion = () => {
+    if (!initialItem) return;
+    const lead = settings.leadTimeDays && settings.leadTimeDays > 0 ? settings.leadTimeDays : 7;
+    const result = suggestSafetyStock(logs, initialItem.id, lead, 90);
+    if (!result) {
+      setSafetySuggestion(null);
+      setSafetySuggestionError('過去90日間の出庫実績がないため、建議値を計算できませんでした。');
+    } else {
+      setSafetySuggestion(result);
+      setSafetySuggestionError(null);
+    }
+  };
 
   const handleAddLinkedBarcode = () => {
     if (!newLinkedCode.trim()) return;
@@ -618,6 +639,48 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
                 placeholder="0"
                 className="w-full px-3.5 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-white font-bold focus:outline-none focus:border-blue-500"
               />
+              {/* 現場改善 #6: 消耗実績からの建議（既存品目の編集時のみ。建議のみで自動書き換えなし） */}
+              {initialItem && (
+                <div className="mt-2 space-y-2">
+                  <button
+                    type="button"
+                    onClick={handleCalcSafetySuggestion}
+                    className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 active:scale-95 text-blue-300 border border-slate-700 rounded-xl text-xs font-bold transition"
+                  >
+                    📊 過去90日の出庫実績から建議値を計算
+                  </button>
+                  {safetySuggestion && (
+                    <div className="bg-slate-950 border border-blue-700/50 rounded-xl p-3 text-xs space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-300 font-bold">建議安全在庫:</span>
+                        <strong className="text-emerald-400 font-black text-base">
+                          {safetySuggestion.suggested} {baseUnit}
+                        </strong>
+                      </div>
+                      <p className="text-slate-400 leading-relaxed">
+                        根拠：過去{safetySuggestion.windowDays}日間の出庫合計 {safetySuggestion.totalOut} {baseUnit}
+                        （{safetySuggestion.outCount}件）／1日平均 {safetySuggestion.dailyAvg.toFixed(2)} {baseUnit}／日
+                        × 納期 {safetySuggestion.leadTimeDays} 日（設定画面で変更可）
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setSafetyStock(safetySuggestion.suggested)}
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white rounded-xl text-xs font-bold transition"
+                      >
+                        建議値を採用（{safetySuggestion.suggested}）
+                      </button>
+                      <p className="text-slate-500 text-[11px]">
+                        ※ 建議のみです。「保存」するまで反映されません。
+                      </p>
+                    </div>
+                  )}
+                  {safetySuggestionError && (
+                    <div className="px-3 py-2 bg-amber-950/60 border border-amber-700/50 rounded-xl text-[11px] text-amber-200 font-bold">
+                      {safetySuggestionError}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Photo Attachment & AI/OCR Self-Learning */}
