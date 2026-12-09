@@ -24,7 +24,7 @@ export const LabelPrinter: React.FC = () => {
   const { items, addToast } = useInventory();
   const [layout, setLayout] = useState<LabelLayout>('A-ONE-24');
   const [pureQrOnly, setPureQrOnly] = useState<boolean>(true); // ユーザー要望によりデフォルトはQRコード単体（文字なし）
-  // ラベル様式：室内用＝今までの破線枠＋ハサミマーク付き、裁断用＝外枠なし・境界にだけ裁断線。印刷前に選ぶ。
+  // ラベル様式：室内用＝実線の枠で囲む、裁断用＝枠も線もなし。印刷前に選ぶ。
   const [labelStyle, setLabelStyle] = useState<LabelStyle>('indoor');
   const [isExportingImage, setIsExportingImage] = useState(false);
 
@@ -233,12 +233,12 @@ export const LabelPrinter: React.FC = () => {
               }
             }
 
-            // 室内用：裁断用キリトリ線（破線ガイド枠）を各ラベルに描画
+            // 室内用：実線の枠を各ラベルに描画（裁断用は線なし）
             if (labelStyle === 'indoor') {
               ctx.save();
-              ctx.strokeStyle = '#94a3b8';
+              ctx.strokeStyle = '#64748b';
               ctx.lineWidth = 1.5;
-              ctx.setLineDash([6, 4]);
+              ctx.setLineDash([]);
               ctx.strokeRect(x + 6, y + 6, cellWidth - 12, cellHeight - 12);
               ctx.restore();
             }
@@ -250,36 +250,6 @@ export const LabelPrinter: React.FC = () => {
       });
 
       await Promise.all(promises);
-
-      // 裁断用：ラベルの外枠なし、境界にだけ破線の裁断線を引く（共有線は1本だけ）。
-      if (labelStyle === 'cut') {
-        const total = svgs.length;
-        ctx.save();
-        ctx.strokeStyle = '#64748b';
-        ctx.lineWidth = 1.5;
-        ctx.setLineDash([6, 4]);
-        ctx.beginPath();
-        for (let r = 0; r < rows; r++) {
-          const cellsInRow = Math.min(cols, total - r * cols);
-          const yTop = padding + r * cellHeight;
-          const yBottom = yTop + cellHeight;
-          const xLeft = padding;
-          const xRight = padding + cellsInRow * cellWidth;
-          // 横線（行の上端・下端）
-          ctx.moveTo(xLeft, yTop);
-          ctx.lineTo(xRight, yTop);
-          ctx.moveTo(xLeft, yBottom);
-          ctx.lineTo(xRight, yBottom);
-          // 縦線（列の境界）
-          for (let c = 0; c <= cellsInRow; c++) {
-            const xLine = padding + c * cellWidth;
-            ctx.moveTo(xLine, yTop);
-            ctx.lineTo(xLine, yBottom);
-          }
-        }
-        ctx.stroke();
-        ctx.restore();
-      }
 
       // PNG ダウンロード
       const pngUrl = canvas.toDataURL('image/png');
@@ -479,8 +449,8 @@ export const LabelPrinter: React.FC = () => {
             </div>
             <p className="text-[11px] text-slate-400">
               {labelStyle === 'indoor'
-                ? '今までの破線枠＋ハサミマーク付きラベル（そのまま使う用）'
-                : 'ラベルの外枠なし、境界にだけ破線の裁断線を引く（ハサミ・カッターで切り抜く用）'}
+                ? '実線の枠で囲んだラベル（そのまま使う用）'
+                : '枠も線もなし、QRと文字だけ（切り分け用）'}
             </p>
           </div>
 
